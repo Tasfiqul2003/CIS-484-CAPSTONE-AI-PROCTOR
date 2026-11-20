@@ -700,7 +700,7 @@ def load_models():
             from chatterbox.tts import ChatterboxTTS
             STATE["progress"] = "Loading speech recognition"
             dev = os.environ.get("WHISPER_DEVICE", "cuda")   # "cpu" frees about 1 GB of GPU memory on a 16 GB card
-            whisper = WhisperModel("small", device=dev, compute_type="float16" if dev == "cuda" else "int8")
+            whisper = WhisperModel(os.environ.get("WHISPER_MODEL", "small"), device=dev, compute_type="float16" if dev == "cuda" else "int8")
             STATE["progress"] = "Loading the voice"
             tts = ChatterboxTTS.from_pretrained(device="cuda")
             if os.environ.get("CYBROS_SPEECH_ONLY") != "1":

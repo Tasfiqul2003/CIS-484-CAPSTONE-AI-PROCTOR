@@ -10,7 +10,7 @@ services:
       POSTGRES_PASSWORD: ${DEVELOPER_POSTGRES_PASSWORD:?The developer launcher must supply a database password}
       POSTGRES_DB: oralexam_developer
     ports:
-      - "127.0.0.1:55432:5432"
+      - "127.0.0.1:8102:5432"
     volumes:
       - developer_pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -45,20 +45,27 @@ services:
       DEVELOPER_MINIMAL_MODE: "0"
       OLLAMA_URL: ${DEVELOPER_OLLAMA_URL:-http://ollama:11434}
       OLLAMA_MODEL: ${DEVELOPER_OLLAMA_MODEL:-CybrosV3:latest}
+      AVATAR_SERVICE_URL: ${DEVELOPER_AVATAR_SERVICE_URL:-}
+      AVATAR_SERVICE_TOKEN: ${DEVELOPER_AVATAR_SERVICE_TOKEN:-}
+      PYTHONPATH: /opt/py-extra
+      FACE_DETECTOR_MODEL_PATH: /models/face_detection_yunet_2023mar.onnx
+      FACE_RECOGNIZER_MODEL_PATH: /models/face_recognition_sface_2021dec.onnx
     depends_on:
       db:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
     ports:
-      - "127.0.0.1:8000:8000"
+      - "127.0.0.1:8101:8000"
     volumes:
       - ./backend/app:/app/app:ro
+      - ./models:/models:ro
+      - ./vendor:/opt/py-extra:ro
     extra_hosts:
       - "host.docker.internal:host-gateway"
     command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/db', timeout=3)"]
+      test: ["CMD-SHELL", "python -c \"import urllib.request;urllib.request.urlopen('http://127.0.0.1:8000/health/db',timeout=3)\""]
       interval: 3s
       timeout: 5s
       retries: 20

@@ -13,7 +13,7 @@ mkdir -p logs
 CB="$WORK/miniconda/envs/chatterbox/bin"; FH="$WORK/miniconda/envs/flashhead/bin"   # env pythons, no conda activate
 
 export WORK HF_HOME="$WORK/hf" HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1
-export LLM="$MODEL" HOST=127.0.0.1 PORT="$APP_PORT" FH_PORT
+export LLM="$MODEL" HOST="${HOST:-127.0.0.1}" PORT="$APP_PORT" FH_PORT
 export OLLAMA_URL="http://127.0.0.1:$OLLAMA_PORT" RENDER_URL="http://127.0.0.1:$FH_PORT"
 export FH_DIR="$WORK/SoulX-FlashHead" FH_IMAGE="$WORK/professor.jpg"
 export WHISPER_MODEL="$WORK/faster-whisper-small"

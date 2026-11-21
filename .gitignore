@@ -81,3 +81,4 @@ recordings/
 *.chunk
 *.assembling
 frontend/tests/*.generated.mjs
+vendor/

@@ -50,6 +50,11 @@ services:
       PYTHONPATH: /opt/py-extra
       FACE_DETECTOR_MODEL_PATH: /models/face_detection_yunet_2023mar.onnx
       FACE_RECOGNIZER_MODEL_PATH: /models/face_recognition_sface_2021dec.onnx
+      EXAM_VIDEO_DIR: ${DEVELOPER_EXAM_VIDEO_DIR:-/var/lib/oral-exam/recordings}
+      EXAM_VIDEO_RETENTION_UNTIL: ${DEVELOPER_EXAM_VIDEO_RETENTION_UNTIL:-}
+      CYBROS_SPEECH_PROVIDER: ${DEVELOPER_SPEECH_PROVIDER:-}
+      CYBROS_SPEECH_SERVICE_URL: ${DEVELOPER_AVATAR_SERVICE_URL:-}
+      CYBROS_SPEECH_SERVICE_TOKEN: ${DEVELOPER_AVATAR_SERVICE_TOKEN:-}
     depends_on:
       db:
         condition: service_healthy
@@ -61,6 +66,7 @@ services:
       - ./backend/app:/app/app:ro
       - ./models:/models:ro
       - ./vendor:/opt/py-extra:ro
+      - exam_videos:/var/lib/oral-exam/recordings
     extra_hosts:
       - "host.docker.internal:host-gateway"
     command: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--reload"]
@@ -72,3 +78,4 @@ services:
 
 volumes:
   developer_pgdata:
+  exam_videos:

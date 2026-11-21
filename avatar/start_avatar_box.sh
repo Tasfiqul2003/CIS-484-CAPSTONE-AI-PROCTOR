@@ -17,7 +17,7 @@ export LLM="$MODEL" HOST=127.0.0.1 PORT="$APP_PORT" FH_PORT
 export OLLAMA_URL="http://127.0.0.1:$OLLAMA_PORT" RENDER_URL="http://127.0.0.1:$FH_PORT"
 export FH_DIR="$WORK/SoulX-FlashHead" FH_IMAGE="$WORK/professor.jpg"
 export WHISPER_MODEL="$WORK/faster-whisper-small"
-export LD_LIBRARY_PATH="$WORK/miniconda/envs/chatterbox/lib/python3.11/site-packages/nvidia/cudnn/lib:${LD_LIBRARY_PATH:-}"
+export PYTHONPATH="$WORK/SoulX-FlashHead:${PYTHONPATH:-}"
 
 # Starting right after pkill is the normal way to restart, and a killed process takes a moment to let
 # go of its socket, so wait rather than losing the race and exiting.

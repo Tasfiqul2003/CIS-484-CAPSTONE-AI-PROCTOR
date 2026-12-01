@@ -98,7 +98,7 @@ exporting it globally points FlashHead at the wrong cuDNN and breaks rendering.
 | faster-whisper small | `~/avatar/faster-whisper-small/` |
 | SoulX-FlashHead | `~/avatar/SoulX-FlashHead/` (~7.7 GB) |
 | YuNet + SFace | `repo/models/*.onnx` (gitignored) |
-| qwen3:4b-instruct | inside the `ollama` container's volume |
+| qwen3:4b-instruct | podman volume `cis-484-capstone-ai-proctor_ollama_models`, mounted at `/root/.ollama` in the `ollama` container |
 
 Copying the HF cache between machines needs `rsync -aLP`, not `-aP`: hf_xet
 stores large blobs outside the model tree, so `-a` copies dangling symlinks and

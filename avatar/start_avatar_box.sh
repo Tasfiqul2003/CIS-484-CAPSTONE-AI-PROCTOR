@@ -63,4 +63,4 @@ if [ "$worker_ready" != true ] || ! kill -0 "$WORKER" 2>/dev/null; then
   echo "Render worker readiness timed out or worker exited; app was not started." >&2; exit 1
 fi
 echo "Render worker is up. Web app: http://127.0.0.1:$APP_PORT (tunnel it to your laptop)."
-PATH="$CB:$PATH" "$CB/python" "$WORK/avatar_app.py" 2>&1 | tee logs/app.log
+PATH="$CB:$PATH" LD_LIBRARY_PATH="$CB/../lib/python3.11/site-packages/nvidia/cudnn/lib:$CB/../lib/python3.11/site-packages/nvidia/cublas/lib:${LD_LIBRARY_PATH:-}" "$CB/python" "$WORK/avatar_app.py" 2>&1 | tee logs/app.log

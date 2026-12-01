@@ -150,6 +150,7 @@ def ask_follow_up(template, history, course_material_summaries=None):
         decision = json.loads(envelope["message"]["content"])
         if (set(decision) != {"ask", "root_sequence", "unmet_evidence", "question"}
                 or decision["ask"] is not True or type(decision["root_sequence"]) is not int
+                or decision["root_sequence"] != root_sequence
                 or not isinstance(decision["unmet_evidence"], str)
                 or not 1 <= len(decision["unmet_evidence"].strip()) <= 500
                 or not isinstance(decision["question"], str)):

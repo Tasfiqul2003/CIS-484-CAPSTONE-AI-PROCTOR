@@ -152,7 +152,14 @@ export default function AutomaticOralExam(props: Props) {
     void (async () => {
       const element = media.current;
       if (!flashhead || !element) return;
-      for (const clip of await fetchExaminerLine(sessionId, token, 'farewell', signal)) {
+      // A background render holds the renderer and a request waits only a second for it,
+      // so try again a few times within the page's 15-second allowance.
+      let clips = await fetchExaminerLine(sessionId, token, 'farewell', signal);
+      for (let tries = 1; !clips.length && tries < 4; tries++) {
+        await delay(1500, signal);
+        clips = await fetchExaminerLine(sessionId, token, 'farewell', signal);
+      }
+      for (const clip of clips) {
         if (signal.aborted) return;
         setCaption(clip.text); setSpokenCaption(clip.text);
         element.volume = (latest.current.preferences?.volume ?? 70) / 100;

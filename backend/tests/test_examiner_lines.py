@@ -131,6 +131,65 @@ def test_the_farewell_follows_the_last_answer(route):
     with client(DB(ended(20))) as c:
         assert c.get(f"/avatar/sessions/{SID}/line", params={"moment": "farewell"}).status_code == 200
     assert said[-1][0] in avatar_lines.FAREWELLS
+    assert said[-1][2]["after_end"] is True
+
+
+def test_only_the_farewell_clip_is_marked_playable_after_the_end(route):
+    client, said = route
+    with client(DB()) as c:
+        c.get(f"/avatar/sessions/{SID}/line", params={"moment": "lead"})
+    assert said[-1][2]["after_end"] is False
+
+
+# ---- the clip itself: /media must serve the farewell after the attempt has ended --------------
+
+@pytest.fixture
+def media(monkeypatch):
+    monkeypatch.setenv("AUTH_SECRET_KEY", "synthetic-examiner-lines-secret-at-least-32-chars")
+    monkeypatch.setattr(avatar_bridge, "SERVICE_URL", "http://avatar.internal")
+    monkeypatch.setattr(avatar_bridge, "SERVICE_TOKEN", "synthetic")
+
+    class Unreachable:
+        """Stands in for the avatar service: a 503 here means the attempt check let the clip through."""
+        def __init__(self, *a, **k): pass
+        def build_request(self, *a, **k): return None
+        async def send(self, *a, **k): raise avatar_bridge.httpx.ConnectError("synthetic")
+        async def aclose(self): pass
+    monkeypatch.setattr(avatar_bridge.httpx, "AsyncClient", Unreachable)
+
+    def get(row, after_end):
+        class MediaDB:
+            def execute(self, *a, **k): return Rows(row)
+        app = FastAPI()
+        app.include_router(avatar_bridge.router)
+        app.dependency_overrides[get_db] = lambda: MediaDB()
+        path = avatar_bridge._media_url("pre_clip.mp4", "prof-a", session_id=SID, after_end=after_end).removeprefix("/api")
+        with TestClient(app) as c:
+            return c.get(path).status_code
+    return get
+
+
+def media_row(seconds_ago=None):
+    if seconds_ago is None:
+        return {"status": "in_progress", "ended_at": None, "examiner_profile_snapshot": {"id": "prof-a"}}
+    return {"status": "pending_grading", "examiner_profile_snapshot": {"id": "prof-a"},
+            "ended_at": datetime.now(timezone.utc) - timedelta(seconds=seconds_ago)}
+
+
+def test_the_farewell_clip_plays_just_after_the_attempt_ends(media):
+    assert media(media_row(10), after_end=True) == 503
+
+
+def test_any_other_clip_of_an_ended_attempt_is_still_refused(media):
+    assert media(media_row(10), after_end=False) == 404
+
+
+def test_the_farewell_clip_expires_with_its_window(media):
+    assert media(media_row(avatar_bridge.FAREWELL_WINDOW_S + 30), after_end=True) == 404
+
+
+def test_clips_of_an_open_attempt_are_unchanged(media):
+    assert media(media_row(), after_end=False) == 503
 
 
 def test_the_farewell_is_refused_long_after_the_exam(route):

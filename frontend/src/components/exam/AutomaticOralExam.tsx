@@ -123,9 +123,13 @@ export default function AutomaticOralExam(props: Props) {
     // The first ask of an attempt answers 409 while the attempt is still
     // being opened, so asking once on mount left the stage with no idle
     // clip for the rest of the exam. Keep asking until one arrives.
+    // Each answer carries a fresh media token, so a later answer from a request
+    // still in flight would be a new src and restart the clip. Keep the first.
     let timer = 0;
+    let found = false;
     const find = () => void fetchExaminerIdle(sessionId, token, controller.signal).then(url => {
-      if (controller.signal.aborted || !url) return;
+      if (found || controller.signal.aborted || !url) return;
+      found = true;
       window.clearInterval(timer);
       setIdle(url);
     });

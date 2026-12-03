@@ -33,6 +33,7 @@ from .developer_demo import (demo_enabled, demo_for_session, minimal_enabled,
 
 from .db import get_db
 from .exam_contracts import replay_answer, remember_answer, answer_metadata
+from .assessment_contracts import rubric_or_default
 from .media_timeline import record_response_submitted
 from .transcript_receipts import verify_transcript_receipt
 from .avatar_lines import FOLLOW_UP_FALLBACKS, greeting_for, pick_follow_up_lead, pick_reaction
@@ -471,6 +472,7 @@ def start_exam(req: StartRequest, db: Session = Depends(get_db), http_request: R
     from .avatar_bridge import snapshot_exam_profile
     examiner_profile = ({"id": None, "reason": "minimal"} if minimal_enabled()
         else snapshot_exam_profile(template.get("professor_id")))
+    rubric = rubric_or_default(template.get("rubric"))
     snapshot = db.execute(
         text("""INSERT INTO exam_sessions (
                     student_id, exam_template_id, time_limit_minutes,
@@ -483,7 +485,7 @@ def start_exam(req: StartRequest, db: Session = Depends(get_db), http_request: R
                        COALESCE(r.extended_time_multiplier, 1),
                        CAST(:avatar_policy AS jsonb), :avatar_revision, :avatar_mode, :developer_demo, CAST(:preferences AS jsonb),
                        :identity_check_completed, :identity_review_required, :identity_verification_attempts,
-                       t.rubric, 'points-v1', CAST(:examiner_profile AS jsonb),
+                       CAST(:rubric AS jsonb), 'points-v1', CAST(:examiner_profile AS jsonb),
                        CASE WHEN :developer_demo THEN FALSE ELSE t.record_examination END, t.generate_transcript,
                        CASE WHEN :developer_demo THEN 'not_required' WHEN t.record_examination THEN 'pending' ELSE 'not_required' END
                 FROM exam_templates t JOIN exam_roster r ON r.exam_template_id = t.id
@@ -495,6 +497,7 @@ def start_exam(req: StartRequest, db: Session = Depends(get_db), http_request: R
          "avatar_policy": json.dumps(avatar_settings.model_dump()),
          "avatar_revision": avatar_revision, "avatar_mode": avatar_mode,
          "examiner_profile": json.dumps(examiner_profile),
+         "rubric": rubric if isinstance(rubric, str) else json.dumps(rubric),
          "developer_demo": demo_enabled(),
          "preferences": req.presentation_preferences.model_dump_json() if req.presentation_preferences else "{}",
          "identity_check_completed": face_check['status'] == 'matched',

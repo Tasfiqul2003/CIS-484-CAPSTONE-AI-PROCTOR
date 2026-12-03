@@ -12,6 +12,45 @@ def session_lock_clause(db):
     return " FOR UPDATE OF s" if get_bind and get_bind().dialect.name == "postgresql" else ""
 
 
+# Used only for an exam saved with no rubric criteria at all. Without one, an attempt
+# could never be graded and never received a follow-up question. The description is
+# frozen into the attempt so the professor's review shows this was not their rubric.
+DEFAULT_RUBRIC = {
+    "type": "points",
+    "version": "default-1",
+    "description": "Default rubric: this exam had no rubric when the attempt started. Replace it with the professor's own rubric for assessed exams.",
+    "criteria": [
+        {"name": "Accuracy", "max_score": 4,
+         "description": "Statements are factually correct and free of misconceptions."},
+        {"name": "Understanding", "max_score": 3,
+         "description": "Explains why or how, not only what; connects the idea to its purpose."},
+        {"name": "Completeness", "max_score": 2,
+         "description": "Addresses every part of the question that was asked."},
+        {"name": "Clarity", "max_score": 1,
+         "description": "Organised answer that uses the correct terminology."},
+    ],
+}
+
+
+def rubric_or_default(rubric):
+    """The exam's rubric, or the default when it has no criteria at all.
+
+    A rubric that has criteria is returned unchanged even if it is invalid, so the
+    professor still sees the validation error instead of a silent substitution."""
+    parsed = rubric
+    if isinstance(parsed, str):
+        try:
+            parsed = json.loads(parsed)
+        except ValueError:
+            return rubric
+    if parsed is None or parsed == {} or parsed == []:
+        return DEFAULT_RUBRIC
+    if isinstance(parsed, dict) and set(parsed) <= {"criteria", "type", "version", "description"} \
+            and not parsed.get("criteria"):
+        return DEFAULT_RUBRIC
+    return rubric
+
+
 def rubric_criteria(rubric):
     if isinstance(rubric, str):
         try:

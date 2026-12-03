@@ -13,6 +13,7 @@ import json
 import os
 import re
 import time
+from datetime import datetime, timezone
 import jwt
 from .auth import get_secret
 from uuid import UUID
@@ -24,7 +25,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from .auth import require_professor
-from .avatar_lines import LEAD_LINES, PRERENDER_LINES
+from .avatar_lines import LEAD_LINES, PRERENDER_LINES, farewell_for, lead_for
 from .db import get_db
 from .student_auth import read_student_token
 
@@ -247,6 +248,65 @@ async def examiner_idle(session_id: UUID, authorization: str | None = Header(def
     if not MEDIA_NAME.fullmatch(name):
         raise HTTPException(404, "No idle clip yet.")
     return {"url": _media_url(name, target, session_id=str(session_id))}
+
+
+FAREWELL_WINDOW_S = 120   # how long after the last answer the farewell may still be fetched
+
+
+def _farewell_session(db: Session, session_id: str, authorization: str | None) -> None:
+    """The _active_session checks, except that an attempt ended in the last two minutes is allowed:
+    the exam ends when the last answer is saved, and the farewell is said just after."""
+    claims = read_student_token(authorization, expected_purpose="student_session")
+    if claims.get("session_id") != session_id:
+        raise HTTPException(403, "Student token does not match this session.")
+    row = db.execute(text("SELECT student_id, exam_template_id, status, ended_at FROM exam_sessions WHERE id = :id"),
+                     {"id": session_id}).mappings().first()
+    if row is None:
+        raise HTTPException(404, "Session not found.")
+    if claims.get("sub") != str(row["student_id"]) or claims.get("exam_template_id") != str(row["exam_template_id"]):
+        raise HTTPException(403, "Student token does not match this exam session.")
+    if row["status"] == "in_progress":
+        return
+    ended = row["ended_at"]
+    if isinstance(ended, str):
+        ended = datetime.fromisoformat(ended.replace("Z", "+00:00"))
+    if ended is not None and ended.tzinfo is None:
+        ended = ended.replace(tzinfo=timezone.utc)
+    if ended is None or (datetime.now(timezone.utc) - ended).total_seconds() > FAREWELL_WINDOW_S:
+        raise HTTPException(409, "This attempt ended too long ago for a farewell.")
+
+
+@router.get("/sessions/{session_id}/line")
+async def examiner_line(session_id: UUID, moment: str = Query(...), authorization: str | None = Header(default=None),
+                        db: Session = Depends(get_db)):
+    """A ready-made stock line around a question, as the same clip stream as /speak.
+
+    moment=lead: the greeting before the first question, otherwise an acknowledgement, or a
+    follow-up lead when the waiting question is a generated follow-up. moment=farewell: the
+    closing line, allowed for two minutes after the attempt ends. The server picks the words;
+    the client names only the moment, so a student cannot make the examiner say anything else.
+    These clips are not retained as question audio, so replaying a question never repeats them."""
+    if not _enabled():
+        raise HTTPException(404, "Not found.")
+    sid = str(session_id)
+    if moment == "lead":
+        _active_session(db, sid, authorization)
+        from .exam_speech import _authorized_context
+        # Capture is not required: a stock line uses no student audio, and the greeting is
+        # said before the first recording chunk has been accepted.
+        _, _, _, pending = _authorized_context(db, sid, authorization, require_capture=False)
+        source = db.execute(text("SELECT question_source FROM interactions WHERE id = :id"),
+                            {"id": str(pending["id"])}).scalar()
+        said = lead_for(sid, int(pending["sequence_num"]), source)
+    elif moment == "farewell":
+        _farewell_session(db, sid, authorization)
+        said = farewell_for(sid)
+    else:
+        raise HTTPException(422, "moment must be lead or farewell.")
+    db.rollback()   # hold no read transaction across the render wait
+    target = await _exam_avatar(db, sid)
+    await _wait_until_loaded(target)
+    return await _relay_speech(said, profile=target, session_id=sid)
 
 
 @router.get("/media/{name}")

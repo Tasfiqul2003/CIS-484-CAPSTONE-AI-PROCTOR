@@ -40,6 +40,31 @@ export function ndjsonLines(buffer: string): { events: unknown[]; rest: string }
   return { events, rest };
 }
 
+/** The examiner's ready-made line for a moment: before a question ("lead": the greeting, an
+ *  acknowledgement or a follow-up lead, chosen by the server) or after the last answer
+ *  ("farewell"). The whole stream is read before returning, so the renderer is free again
+ *  before the question is requested. Any failure gives no clips: these lines are never
+ *  worth stopping an exam for. */
+export async function fetchExaminerLine(sessionId: string, token: string, moment: "lead" | "farewell",
+  signal?: AbortSignal): Promise<AvatarClip[]> {
+  try {
+    const response = await fetch(`/api/avatar/sessions/${encodeURIComponent(sessionId)}/line?moment=${moment}`, {
+      headers: { Authorization: `Bearer ${token}` }, signal,
+    });
+    if (!response.ok) return [];
+    const clips: AvatarClip[] = [];
+    for (const raw of ndjsonLines(await response.text() + "\n").events) {
+      const event = raw as { type?: string; url?: string; text?: string; audio_s?: number };
+      if (event.type === "error") return [];
+      if (event.type === "clip" && typeof event.url === "string" && event.url.startsWith("/api/avatar/media/"))
+        clips.push({ url: event.url, text: event.text ?? "", audio_s: event.audio_s });
+    }
+    return clips;
+  } catch {
+    return [];
+  }
+}
+
 /** Asks the avatar to speak `text`; calls onClip for each sentence clip as soon as it is rendered.
  *  `lead` is a short stock line from the server ("Thank you.") said before the text. */
 export async function streamAvatarSpeech(sessionId: string, token: string, _text: string,

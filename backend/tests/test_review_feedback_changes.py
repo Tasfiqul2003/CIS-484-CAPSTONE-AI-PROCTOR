@@ -84,9 +84,10 @@ def test_unusable_model_text_is_never_spoken_or_replaced_with_stock(monkeypatch,
     assert exam.ask_follow_up(TEMPLATE,HISTORY) == (None,None)
 
 
-def test_wrong_root_and_zero_allowance_fail_closed(monkeypatch):
+def test_a_wrong_root_echo_keeps_the_question_and_zero_allowance_fails_closed(monkeypatch):
+    # The echoed root_sequence is not compared: rejecting on it discarded every follow-up.
     capture(monkeypatch,decision("Why does each row need a unique value?",root=9))
-    assert exam.ask_follow_up(TEMPLATE,HISTORY) == (None,None)
+    assert exam.ask_follow_up(TEMPLATE,HISTORY)[0] == "Why does each row need a unique value?"
     reply(monkeypatch,error=AssertionError("No provider call"))
     assert exam.ask_follow_up({**TEMPLATE,"remaining_followups":0},HISTORY) == (None,None)
 

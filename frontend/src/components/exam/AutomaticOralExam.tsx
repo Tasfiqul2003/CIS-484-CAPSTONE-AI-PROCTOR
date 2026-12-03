@@ -49,7 +49,7 @@ function delay(ms: number, signal: AbortSignal) {
 
 /** A question (including a server-selected follow-up) owns exactly one cancellable oral loop. */
 export default function AutomaticOralExam(props: Props) {
-  const { sessionId, token, sequence, question, disabled, flashhead, poster = '' } = props;
+  const { sessionId, token, sequence, question, disabled, flashhead } = props;
   const [presentation, setPresentation] = useState<SessionPresentation | null>(null);
   const [environmentError, setEnvironmentError] = useState('');
   const [environmentStatus, setEnvironmentStatus] = useState('');
@@ -120,8 +120,18 @@ export default function AutomaticOralExam(props: Props) {
     setIdle('');
     if (!flashhead) return;
     const controller = new AbortController();
-    void fetchExaminerIdle(sessionId, token, controller.signal).then(url => { if (!controller.signal.aborted) setIdle(url); });
-    return () => controller.abort();
+    // The first ask of an attempt answers 409 while the attempt is still
+    // being opened, so asking once on mount left the stage with no idle
+    // clip for the rest of the exam. Keep asking until one arrives.
+    let timer = 0;
+    const find = () => void fetchExaminerIdle(sessionId, token, controller.signal).then(url => {
+      if (controller.signal.aborted || !url) return;
+      window.clearInterval(timer);
+      setIdle(url);
+    });
+    find();
+    timer = window.setInterval(find, 3000);
+    return () => { window.clearInterval(timer); controller.abort(); };
   }, [sessionId, token, flashhead]);
 
   useEffect(() => {
@@ -319,9 +329,8 @@ export default function AutomaticOralExam(props: Props) {
       <ExamStageAvatar avatar={preferences?.avatar} background={preferences?.background}
         customAvatar={presentation?.policy.defaults.customAvatar} customBackground={presentation?.policy.defaults.customBackground}>
       {flashhead && <div className="automatic-examiner-media">
-      {(!idle && !poster && phase !== 'speaking') && <span className="automatic-examiner-waiting">Examiner getting ready…</span>}
+      {(!idle && phase !== 'speaking') && <span className="automatic-examiner-waiting">Examiner getting ready…</span>}
       {flashhead && idle && phase !== 'speaking' && <video className="automatic-examiner-poster" src={idle} autoPlay loop muted playsInline aria-hidden="true" />}
-      {flashhead && !idle && poster && phase !== 'speaking' && <img className="automatic-examiner-poster" src={poster} alt="Examiner" />}
       </div>}
       </ExamStageAvatar>
       <video ref={attach} playsInline preload="auto" className={flashhead && phase === 'speaking' ? 'automatic-examiner-video' : 'automatic-examiner-audio'} />

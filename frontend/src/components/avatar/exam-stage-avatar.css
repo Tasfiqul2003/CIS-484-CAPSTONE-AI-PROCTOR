@@ -7,7 +7,9 @@
   width: 100%;
   height: clamp(270px, 53vw, 610px);
   border-radius: 16px;
-  background: linear-gradient(120deg, #d5bdec, #c5a7e4);
+  /* The examiner clip carries its own backdrop; a tint of our own showed up
+     as a purple box around the head whenever the clip did not fill the frame. */
+  background: transparent;
   background-position: center;
   background-size: cover;
   overflow: hidden;

@@ -725,7 +725,9 @@ a.logo:visited {
   height: 100%;
   border-radius: 0;
   background: transparent;
-  object-fit: cover;
+  /* contain, not cover: the frame is square and the clip is not, so cover
+     cropped the examiner down to the eyes and forehead. */
+  object-fit: contain;
   opacity: 0;
   transition: opacity 160ms ease;
 }
@@ -736,7 +738,7 @@ a.logo:visited {
   inset: 0;
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  object-fit: contain;
   animation: examiner-breathe 4.5s ease-in-out infinite;
   transform-origin: 50% 60%;
 }

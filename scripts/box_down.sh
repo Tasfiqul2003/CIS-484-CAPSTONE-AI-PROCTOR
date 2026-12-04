@@ -40,14 +40,48 @@ stop_container() {
 # Match vite by what owns port 8100, not by path: it may have been started
 # with a relative path, and a teammate's vite elsewhere must not be touched.
 stop_vite() {
-  local pid
-  pid=$(ss -ltnp 2>/dev/null | grep -F '127.0.0.1:8100' | grep -o 'pid=[0-9]*' | head -1 | cut -d= -f2)
-  if [ -z "${pid:-}" ]; then nil "nothing listening on 8100"; return; fi
-  if ps -p "$pid" -o args= 2>/dev/null | grep -q 'vite'; then
-    kill "$pid" 2>/dev/null && ok "vite stopped (pid $pid)" || nil "could not stop pid $pid"
-  else
-    nil "pid $pid holds 8100 but is not vite — left alone"
+  local pid owner cwd args listeners
+
+  listeners=$(ss -H -ltnp 'sport = :8100') || return 1
+
+  if [ -z "$listeners" ]; then
+    nil "nothing listening on 8100"
+    return 0
   fi
+
+  pid=$(printf '%s\n' "$listeners" |
+    grep -o 'pid=[0-9]*' |
+    cut -d= -f2 | sort -u)
+
+  if ! [[ "$pid" =~ ^[0-9]+$ ]]; then
+    nil "cannot identify a single process on 8100 — left alone"
+    return 1
+  fi
+
+  owner=$(ps -p "$pid" -o uid= | tr -d '[:space:]')
+  cwd=$(readlink -f "/proc/$pid/cwd" 2>/dev/null)
+  args=$(ps -p "$pid" -o args= 2>/dev/null)
+
+  if [ "$owner" != "$(id -u)" ] ||
+     [ "$cwd" != "$(readlink -f "$REPO/frontend")" ] ||
+     [[ "$args" != *vite* ]]; then
+    nil "port 8100 process is not our Vite frontend — left alone"
+    return 1
+  fi
+
+  kill "$pid" 2>/dev/null || return 1
+
+  for _ in $(seq 1 10); do
+    listeners=$(ss -H -ltn 'sport = :8100') || return 1
+    if [ -z "$listeners" ]; then
+      ok "HTTPS/HTTP vite stopped (pid $pid)"
+      return 0
+    fi
+    sleep 1
+  done
+
+  nil "port 8100 remains occupied"
+  return 1
 }
 
 gpu() { nvidia-smi --query-gpu=memory.used,memory.total --format=csv,noheader | sed 's/^/   GPU  /'; }
@@ -55,9 +89,9 @@ gpu() { nvidia-smi --query-gpu=memory.used,memory.total --format=csv,noheader | 
 # The avatar script runs the app and the render worker as one pipeline, so
 # killing the app takes the worker with it.
 say "Avatar"
-if pkill -f 'avatar_app\.py' 2>/dev/null; then ok "stopped (frees ~11 GB)"; else nil "was not running"; fi
+if pkill -u "$(id -u)" -f 'avatar_app\.py' 2>/dev/null; then ok "stopped (frees ~11 GB)"; else nil "was not running"; fi
 sleep 2
-pkill -f 'render_worker\.py' 2>/dev/null && ok "render worker stopped" || true
+pkill -u "$(id -u)" -f 'render_worker\.py' 2>/dev/null && ok "render worker stopped" || true
 
 # Ollama keeps a model resident on the card (~3.3 GB) until its keep_alive
 # expires, so freeing the GPU means stopping it too. box_up.sh restarts it,
@@ -74,7 +108,7 @@ if [ "$GPU_ONLY" = true ]; then
 fi
 
 say "Frontend"
-stop_vite
+stop_vite || { printf "Frontend shutdown failed\n" >&2; exit 1; }
 
 say "Exam containers"
 stop_container "${PROJECT}-backend-1"

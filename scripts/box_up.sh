@@ -10,6 +10,9 @@ TOKEN_FILE="${TOKEN_FILE:-$HOME/.avatar-service-token}"
 PROJECT=oralexam-developer
 COMPOSE="$REPO/compose.developer.yaml"
 VITE="$REPO/frontend/node_modules/vite/bin/vite.js"
+VITE_CONFIG="$REPO/frontend/vite.https.config.ts"
+TLS_DIR="$HOME/.config/cybros/tls"
+HTTPS_URL="https://192.168.10.254:8100"
 GPU_WARN_MIB="${GPU_WARN_MIB:-2000}"
 
 # The avatar must bind a non-loopback address: containers reach the host via
@@ -28,6 +31,21 @@ grep -q '^DEVELOPER_DATABASE_URL=' "$REPO/.env" \
   || die ".env has no DEVELOPER_DATABASE_URL (the unprefixed POSTGRES_*/DATABASE_URL belong to the team's other stack)"
 [ -n "$AVATAR_HOST" ] || die "could not work out this box's LAN address; set AVATAR_HOST"
 
+[ -f "$VITE_CONFIG" ] || die "HTTPS Vite configuration missing"
+[ -r "$TLS_DIR/cybros-server.key" ] || die "TLS private key missing"
+[ -r "$TLS_DIR/cybros-server.crt" ] || die "TLS server certificate missing"
+[ -r "$TLS_DIR/cybros-root-ca.crt" ] || die "Root CA certificate missing"
+
+https_ready() {
+  curl --noproxy '*' -fsS --connect-timeout 2 --max-time 5 \
+    --cacert "$TLS_DIR/cybros-root-ca.crt" \
+    "$HTTPS_URL/" >/dev/null 2>&1 &&
+  curl --noproxy '*' -fsS --connect-timeout 2 --max-time 5 \
+    --cacert "$TLS_DIR/cybros-root-ca.crt" \
+    "$HTTPS_URL/api/health" 2>/dev/null |
+    grep -Fq '"status":"healthy"'
+}
+
 say "Exam stack (db, migrate, backend)"
 podman compose -p "$PROJECT" -f "$COMPOSE" up -d >/dev/null
 for _ in $(seq 1 30); do
@@ -38,16 +56,32 @@ done
 [ "${code:-}" = "200" ] || die "backend never answered on 8101 — podman logs ${PROJECT}-backend-1"
 ok "backend 8101, db 8102"
 
-say "Frontend (vite, runs on the host not in a container)"
+say "Frontend (HTTPS Vite)"
 if listening 8100; then
-  ok "already on 8100"
+  https_ready || die "port 8100 is occupied but HTTPS health check failed"
+  ok "HTTPS already running on 8100"
 else
-  [ -f "$VITE" ] || die "vite not installed at $VITE — run npm install in frontend/"
-  ( cd "$REPO/frontend" && nohup node "$VITE" --host 127.0.0.1 --port 8100 --strictPort \
-      > "$HOME/vite.log" 2>&1 & )
-  for _ in $(seq 1 20); do listening 8100 && break; sleep 1; done
-  listening 8100 || die "vite did not come up — see ~/vite.log"
-  ok "started on 8100"
+  [ -f "$VITE" ] || die "vite not installed at $VITE"
+  (
+    cd "$REPO/frontend"
+    nohup node "$VITE" --config "$VITE_CONFIG" --strictPort \
+      > "$HOME/vite.log" 2>&1 < /dev/null &
+  )
+  for _ in $(seq 1 20); do
+    https_ready && break
+    sleep 1
+  done
+  https_ready || die "HTTPS frontend failed — see ~/vite.log"
+  ok "HTTPS frontend started on 8100"
+fi
+
+# Optional web-only mode for testing without shared GPU resources.
+if [ "${1:-}" = "--web-only" ]; then
+  say "Web services ready"
+  ok "HTTPS frontend, backend and database running"
+  printf '\n   Open: %s/\n' "$HTTPS_URL"
+  printf '   Ollama and avatar startup skipped.\n'
+  exit 0
 fi
 
 # Ollama must be live BEFORE the avatar script, or it tries to start its own
@@ -64,7 +98,7 @@ fi
 curl -sf "http://127.0.0.1:8105/api/tags" >/dev/null || die "ollama is not answering /api/tags"
 
 say "Avatar (Chatterbox + FlashHead, ~11 GB of VRAM)"
-if pgrep -f 'avatar_app\.py' >/dev/null; then
+if pgrep -u "$(id -u)" -f 'avatar_app\.py' >/dev/null; then
   ok "already running"
 else
   used=$(nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits | head -1)
@@ -95,7 +129,10 @@ ss -ltn | awk '{print $4}' | grep -E '[.:]810[0-5]$' | sort | sed 's/^/   /'
 nvidia-smi --query-gpu=memory.used,memory.total --format=csv,noheader | sed 's/^/   GPU  /'
 cat <<EOF
 
-   Tunnel from your laptop, then open http://localhost:8100
+   Connect your laptop to AI_LAB_groupA.
 
-     ssh -N -L 8100:127.0.0.1:8100 -L 8101:127.0.0.1:8101 cybros@$AVATAR_HOST
+   Open: $HTTPS_URL/
+
+   The client must trust the CYBROS Root CA.
+   No SSH tunnel is required.
 EOF

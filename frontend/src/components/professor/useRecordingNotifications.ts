@@ -24,6 +24,19 @@ export function notificationTitle(item: RecordingNotification) {
   return item.event_type === "recording_declined" ? "Declined recording" : "Recording failed or was interrupted";
 }
 
+// The header bell and the dashboard banner share one request per page load.
+let request: Promise<RecordingNotification[]> | null = null;
+function load(): Promise<RecordingNotification[]> {
+  request ??= fetch("/api/auth/professor/recording-notifications", { credentials: "include" })
+    .then(async response => {
+      if (!response.ok) throw new Error("Recording notifications are unavailable.");
+      const data = await response.json();
+      return Array.isArray(data) ? data as RecordingNotification[] : [];
+    })
+    .catch(failure => { request = null; throw failure; });
+  return request;
+}
+
 /** Recording-consent notifications for the signed-in professor, plus which of them this browser has seen. */
 export default function useRecordingNotifications() {
   const [items, setItems] = useState<RecordingNotification[]>([]);
@@ -32,12 +45,8 @@ export default function useRecordingNotifications() {
 
   useEffect(() => {
     let alive = true;
-    fetch("/api/auth/professor/recording-notifications", { credentials: "include" })
-      .then(async response => {
-        if (!response.ok) throw new Error("Recording notifications are unavailable.");
-        const data = await response.json();
-        if (alive) setItems(Array.isArray(data) ? data : []);
-      })
+    load()
+      .then(data => { if (alive) setItems(data); })
       .catch(failure => { if (alive) setError(failure instanceof Error ? failure.message : "Recording notifications are unavailable."); });
     const sync = () => setSeen(readSeen());
     window.addEventListener(CHANGED, sync);

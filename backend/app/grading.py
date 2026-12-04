@@ -34,12 +34,10 @@ Reply ONLY with JSON in exactly this shape:
  "questions": [{"sequence_num": <number from the transcript>, "evaluation": "<1-2 sentences>"}]}"""
 
 
-# Suggested editor defaults. They become authoritative only when explicitly saved.
-DEFAULT_CRITERIA = [
-    {"name": "Accuracy", "max_score": 10},
-    {"name": "Depth of understanding", "max_score": 10},
-    {"name": "Clarity of explanation", "max_score": 10},
-]
+# Suggested editor defaults. They become authoritative only when explicitly saved. The same
+# criteria an attempt falls back to when its exam has no rubric, so there is one default.
+from .assessment_contracts import DEFAULT_RUBRIC
+DEFAULT_CRITERIA = [dict(criterion) for criterion in DEFAULT_RUBRIC["criteria"]]
 
 
 class GradeRequest(BaseModel):
@@ -387,6 +385,12 @@ def _owned_template(db: Session, exam_id: UUID, account: dict):
     if not row or str(row["professor_id"]) != str(account.get("professor_id") or ""):
         raise HTTPException(404, "Exam not found")
     return row
+
+
+@router.get("/rubric-defaults")
+def rubric_defaults(account: dict = Depends(require_professor)):
+    """The default criteria, for showing before an exam exists (the create-exam wizard)."""
+    return {"criteria": DEFAULT_CRITERIA}
 
 
 @router.get("/templates/{exam_id}/rubric")

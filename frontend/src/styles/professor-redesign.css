@@ -43,17 +43,18 @@ header.simple-header.professor-topbar.pr-topbar .professor-topbar-user { display
 /* The nav gives way first on narrow screens, scrolling inside itself rather than widening the page. */
 header.simple-header.professor-topbar.pr-topbar .professor-topbar-nav { flex: 0 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 header.simple-header.professor-topbar.pr-topbar .pr-topbar-end { flex: none; }
-@media (max-width: 480px) {
-  header.simple-header.professor-topbar.pr-topbar { gap: 8px; padding: 0 10px; }
-  header.simple-header.professor-topbar.pr-topbar .professor-topbar-nav a { padding: 0 6px; font-size: .8125rem; }
-  header.simple-header.professor-topbar.pr-topbar .pr-topbar-end { gap: 4px; }
-  header.simple-header.professor-topbar.pr-topbar .pr-btn.is-small { padding: 0 8px; }
-}
+header.simple-header.professor-topbar.pr-topbar { flex-wrap: nowrap; }
 @media (max-width: 760px) {
   header.simple-header.professor-topbar.pr-topbar { gap: 12px; padding: 0 16px; }
   header.simple-header.professor-topbar.pr-topbar .logo span:not(.logo-icon) { display: none; }
   header.simple-header.professor-topbar.pr-topbar .professor-topbar-user { display: none; }
   header.simple-header.professor-topbar.pr-topbar .professor-topbar-nav a { padding: 0 8px; font-size: .875rem; }
+}
+@media (max-width: 480px) {
+  header.simple-header.professor-topbar.pr-topbar { gap: 8px; padding: 0 10px; }
+  header.simple-header.professor-topbar.pr-topbar .professor-topbar-nav a { padding: 0 6px; font-size: .8125rem; }
+  header.simple-header.professor-topbar.pr-topbar .pr-topbar-end { gap: 4px; }
+  header.simple-header.professor-topbar.pr-topbar .pr-btn.is-small { padding: 0 8px; }
 }
 
 /* ---- Page frame and shared parts ------------------------------------------------------------ */
@@ -325,3 +326,14 @@ header.simple-header.professor-topbar.pr-topbar .pr-topbar-end { flex: none; }
 .pr-summary div { padding: 14px 16px; border: 1px solid var(--oe-border); border-radius: 10px; }
 .pr-summary dt { color: var(--oe-text-muted); font-size: .75rem; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; }
 .pr-summary dd { margin: 6px 0 0; font-weight: 700; overflow-wrap: anywhere; }
+
+/* Arial everywhere. index.css asks for Arial at the top, but a later body rule
+   (from the colour-scheme change) switched to Inter, which most lab and student
+   machines don't have, so it fell back to whatever system font each one had. */
+body,
+button,
+input,
+select,
+textarea {
+  font-family: Arial, Helvetica, sans-serif;
+}

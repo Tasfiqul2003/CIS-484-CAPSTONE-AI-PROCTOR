@@ -39,3 +39,12 @@ def test_the_default_passes_the_same_validation_grading_uses():
 
 def test_the_default_says_it_is_the_default():
     assert "Default rubric" in DEFAULT_RUBRIC["description"]
+
+
+def test_the_editor_and_the_fallback_share_one_default():
+    from backend.app import grading
+    assert [(c["name"], c["max_score"]) for c in grading.DEFAULT_CRITERIA] == \
+        [(c["name"], c["max_score"]) for c in DEFAULT_RUBRIC["criteria"]]
+    assert grading.rubric_defaults({"professor_id": "p"}) == {"criteria": grading.DEFAULT_CRITERIA}
+    # Saving the defaults explicitly passes the editor's own validation.
+    grading.RubricRequest(criteria=grading.DEFAULT_CRITERIA)

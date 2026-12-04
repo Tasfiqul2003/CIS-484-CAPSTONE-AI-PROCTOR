@@ -91,6 +91,8 @@ await context.route('**/*', async (route) => {
   }
   const api = url.pathname.startsWith('/api/');
   if (!api && ['GET', 'HEAD'].includes(request.method()) && !['fetch', 'xhr'].includes(request.resourceType())) return route.fallback();
+  // The header's notification bell; not part of the policy exercise this test audits.
+  if (url.pathname === '/api/auth/professor/recording-notifications') return route.fulfill({ status: 200, contentType: 'application/json', body: '[]' });
   const details = { method: request.method(), path: url.pathname, instructor, body: request.postData() };
   requests.push(details);
   const respond = (json, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(json) });

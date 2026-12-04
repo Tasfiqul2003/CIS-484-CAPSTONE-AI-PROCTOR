@@ -444,7 +444,7 @@ def wait_for_http(url: str, process, timeout=45) -> None:
 
 
 def check_free_ports() -> None:
-    for port in (8000, 8100, 55432):
+    for port in (8101, 8100, 8102):
         with socket.socket() as probe:
             probe.settimeout(0.2)
             if probe.connect_ex(("127.0.0.1", port)) == 0:
@@ -541,7 +541,7 @@ def launch_services(root: Path, inventory: dict, plan: dict, env: dict) -> None:
         # Initial image builds may take longer than metadata/cleanup commands.
         # Ctrl+C still cancels the build and enters owned-service cleanup.
         run_command(plan["core"], root, env, timeout=None)
-        wait_for_http("http://127.0.0.1:8000/health", None)
+        wait_for_http("http://127.0.0.1:8101/health", None)
         if local_ai_ready:
             probe = ("import os,urllib.request; "
                      "urllib.request.urlopen(os.environ['OLLAMA_URL']+'/api/tags', timeout=5).close()")

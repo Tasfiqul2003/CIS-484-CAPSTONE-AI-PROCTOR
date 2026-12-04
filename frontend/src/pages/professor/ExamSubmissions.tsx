@@ -1,15 +1,8 @@
-import { useCallback, useEffect, useState } from "react";
-import {
-  AlertCircle,
-  ArrowLeft,
-  Clock3,
-  GraduationCap,
-  LoaderCircle,
-  RefreshCw,
-  Users,
-} from "lucide-react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { AlertCircle, AlertTriangle, Check, Download, LoaderCircle, RefreshCw, Search, Video } from "lucide-react";
 import ProfessorHeader from "../../components/professor/ProfessorHeader";
 import DownloadAllButton from '../../components/professor/DownloadAllButton';
+import OverflowMenu from "../../components/professor/OverflowMenu";
 import { recordingLabels } from '../student/examRecording';
 import type { RecordingStatus } from '../student/examRecording';
 
@@ -143,36 +136,94 @@ async function downloadStudentGrade(sessionId: string) {
 }
 
 
-function getStatus(student: StudentProgress) {
-  if (!student.session_id || !student.status) {
-    return "Not started";
-  }
+const REVIEWABLE = ["pending_grading", "flagged", "graded"];
 
-  return student.status
-    .split("_")
-    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-    .join(" ");
+type Tab = "all" | "awaiting" | "in_progress" | "not_started" | "graded" | "attention";
+
+function notStarted(student: StudentProgress) { return !student.session_id || !student.status; }
+function reviewable(student: StudentProgress) {
+  return !!student.session_id && !student.developer_demo && REVIEWABLE.includes(student.status ?? "");
+}
+function photoProblem(student: StudentProgress) {
+  return student.identity_review_required === true || student.face_check_help_required === true;
+}
+function recordingProblem(student: StudentProgress) {
+  return reviewable(student) && !!student.video_recording_status && student.video_recording_status !== "completed";
+}
+function needsAttention(student: StudentProgress) {
+  return !student.developer_demo && (student.status === "flagged" || student.status === "abandoned"
+    || photoProblem(student) || recordingProblem(student));
 }
 
-function statusClass(student: StudentProgress) {
-  if (!student.session_id || !student.status) {
-    return "progress-status status-not-started";
-  }
-
+function statusPill(student: StudentProgress) {
+  if (student.developer_demo) return <span className="pr-pill is-dashed">Demo · no grading</span>;
+  if (notStarted(student)) return <span className="pr-pill is-muted">Not started</span>;
   switch (student.status) {
-    case "in_progress":
-      return "progress-status status-in-progress";
-    case "pending_grading":
-      return "progress-status status-pending";
-    case "graded":
-      return "progress-status status-graded";
-    case "flagged":
-      return "progress-status status-flagged";
-    case "abandoned":
-      return "progress-status status-abandoned";
-    default:
-      return "progress-status status-unknown";
+    case "in_progress": return <span className="pr-pill is-info">In progress</span>;
+    case "pending_grading": return <span className="pr-pill is-warning">Awaiting review</span>;
+    case "graded": return <span className="pr-pill is-success">Graded</span>;
+    case "flagged": return <span className="pr-pill is-danger">Flagged</span>;
+    case "abandoned": return <span className="pr-pill is-muted">Abandoned</span>;
+    default: return <span className="pr-pill is-muted">{student.status!.replaceAll("_", " ")}</span>;
   }
+}
+
+/** The photo check, in the same words the old Photo comparison column used. */
+function photoCheck(student: StudentProgress) {
+  if (!student.session_id) {
+    if (student.face_check_help_required) return { tone: "bad", text: `Photo check blocked · ${student.face_check_attempt_count ?? 3} failed matches; needs your help` };
+    if ((student.face_check_attempt_count ?? 0) > 0) {
+      const count = student.face_check_attempt_count!;
+      return { tone: "warn", text: `${count} photo attempt${count === 1 ? "" : "s"} · not verified` };
+    }
+    return null;
+  }
+  if (student.identity_review_required && student.identity_check_completed === false && student.identity_verification_attempts === 0)
+    return { tone: "warn", text: "Photo check skipped for testing" };
+  if (student.identity_review_required) return student.identity_check_completed === false
+    ? { tone: "bad", text: "Identity unverified · review required" }
+    : { tone: "bad", text: `Identity review · ${student.identity_verification_attempts ?? 3} failed matches` };
+  if (student.identity_check_completed) return { tone: "ok", text: "Photo matched" };
+  return { tone: "muted", text: "No photo-check record" };
+}
+
+function recordingCheck(student: StudentProgress) {
+  const status = student.video_recording_status;
+  if (!student.session_id || !status) return null;
+  if (status === "completed") return { tone: "ok", text: "Recorded" };
+  if (status === "recording") return { tone: "live", text: "Recording now" };
+  if (["initializing", "finishing", "awaiting_recording", "awaiting_consent", "not_required"].includes(status))
+    return { tone: "muted", text: recordingLabels[status] };
+  if (status === "expired") return { tone: "muted", text: "Recording expired" };
+  return { tone: reviewable(student) ? "warn" : "muted", text: recordingLabels[status] ?? "Recording incomplete" };
+}
+
+function Check1({ check }: { check: { tone: string; text: string } | null }) {
+  if (!check) return null;
+  const icon = check.tone === "ok" ? <Check size={16} strokeWidth={2.5} aria-hidden="true" />
+    : check.tone === "warn" || check.tone === "bad" ? <AlertTriangle size={16} aria-hidden="true" /> : null;
+  return <span className={`pr-check ${check.tone === "muted" ? "pr-muted" : `is-${check.tone}`}`}>{icon}{check.text}</span>;
+}
+
+function initials(name: string) {
+  return name.split(/\s+/).filter(Boolean).slice(0, 2).map(part => part[0]!.toUpperCase()).join("") || "?";
+}
+
+function timeOnly(value: string | null) {
+  if (!value) return "";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? "" : date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+}
+
+function submitted(student: StudentProgress) {
+  if (notStarted(student)) return <span className="pr-muted">—</span>;
+  const span = `Started ${formatDate(student.started_at)}${student.ended_at ? ` · Completed ${formatDate(student.ended_at)}` : ""}`;
+  if (student.status === "in_progress") {
+    const left = student.remaining_seconds !== null && student.remaining_seconds !== undefined
+      ? ` · ${formatDuration(student.remaining_seconds)} left` : "";
+    return <span title={span}>Started {timeOnly(student.started_at)}<span className="pr-muted"> · {formatDuration(student.elapsed_seconds)} so far{left}</span></span>;
+  }
+  return <span title={span}>{formatDate(student.ended_at ?? student.started_at)}<span className="pr-muted"> · {formatDuration(student.elapsed_seconds)}</span></span>;
 }
 
 export default function ExamSubmissions() {
@@ -185,19 +236,17 @@ export default function ExamSubmissions() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState("");
-  const [statusFilter, setStatusFilter] = useState("all");
-  // The summary boxes filter the table.
-  const [filter, setFilter] = useState<"all" | "not_started" | "in_progress" | "awaiting" | "photo">("all");
-  // Which exam this is, for the page heading.
-  const [exam, setExam] = useState<{ title: string; course: string | null } | null>(null);
+  const [tab, setTab] = useState<Tab>("all");
+  const [query, setQuery] = useState("");
+  const [exam, setExam] = useState<{ title: string; course: string | null; status?: string } | null>(null);
 
   useEffect(() => {
     let alive = true;
     fetch("/api/auth/professor/exams", { credentials: "include" })
       .then(response => response.ok ? response.json() : [])
-      .then((list: Array<{ id: string; title: string; course?: string | null }>) => {
+      .then((list: Array<{ id: string; title: string; course?: string | null; status?: string }>) => {
         const found = Array.isArray(list) ? list.find(item => item.id === examId) : undefined;
-        if (alive && found) setExam({ title: found.title, course: found.course ?? null });
+        if (alive && found) setExam({ title: found.title, course: found.course ?? null, status: found.status });
       })
       .catch(() => undefined);
     return () => { alive = false; };
@@ -209,375 +258,162 @@ export default function ExamSubmissions() {
       setLoading(false);
       return;
     }
-
-    if (manual) {
-      setRefreshing(true);
-    } else {
-      setLoading(true);
-    }
-
+    if (manual) setRefreshing(true); else setLoading(true);
     setError("");
-
     try {
       const response = await fetch(
         `/api/exam/templates/${encodeURIComponent(examId)}/progress`,
         { credentials: "include" },
       );
-
       if (!response.ok) {
         let message = "Unable to load exam progress.";
-
         try {
           const body = await response.json();
-          if (typeof body.detail === "string") {
-            message = body.detail;
-          } else {
-            message = JSON.stringify(body);
-          }
+          message = typeof body.detail === "string" ? body.detail : JSON.stringify(body);
         } catch {
           // Keep the fallback message if the response isn't JSON.
         }
-
-        throw new Error(
-          `Request failed (${response.status} ${response.statusText}): ${message}`,
-        );
+        throw new Error(`Request failed (${response.status} ${response.statusText}): ${message}`);
       }
-
       const data: unknown = await response.json();
-
-      if (!Array.isArray(data)) {
-        throw new Error("The server returned an unexpected progress response.");
-      }
-
+      if (!Array.isArray(data)) throw new Error("The server returned an unexpected progress response.");
       setStudents(data as StudentProgress[]);
     } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : "An unexpected error occurred while loading progress.",
-      );
+      setError(err instanceof Error ? err.message : "An unexpected error occurred while loading progress.");
     } finally {
       setLoading(false);
       setRefreshing(false);
     }
   }, [examId]);
 
-  useEffect(() => {
-    void loadProgress();
-  }, [loadProgress]);
+  useEffect(() => { void loadProgress(); }, [loadProgress]);
 
-  const visible = students.filter(student => (statusFilter === "all"
-    || (statusFilter === "not_started" ? !student.session_id || !student.status : student.status === statusFilter)))
-    .filter(student => filter === "all" ? true
-    : filter === "not_started" ? !student.session_id || !student.status
-    : filter === "in_progress" ? student.status === "in_progress"
-    : filter === "awaiting" ? student.status === "pending_grading" && !student.developer_demo
-    : student.identity_review_required === true || student.face_check_help_required === true);
+  const counts = useMemo(() => ({
+    all: students.length,
+    awaiting: students.filter(s => s.status === "pending_grading" && !s.developer_demo).length,
+    in_progress: students.filter(s => s.status === "in_progress").length,
+    not_started: students.filter(notStarted).length,
+    graded: students.filter(s => s.status === "graded").length,
+    attention: students.filter(needsAttention).length,
+    demos: students.filter(s => s.developer_demo === true).length,
+    started: students.filter(s => !notStarted(s) && !s.developer_demo).length,
+  }), [students]);
 
-  const counts = {
-    demos: students.filter(student => student.developer_demo === true).length,
-    total: students.length,
-    notStarted: students.filter(
-      (student) => !student.session_id || !student.status,
-    ).length,
-    inProgress: students.filter(
-      (student) => student.status === "in_progress",
-    ).length,
-    awaitingReview: students.filter(
-      (student) => student.status === "pending_grading" && !student.developer_demo,
-    ).length,
-    completed: students.filter(
-      (student) => student.status === "graded",
-    ).length,
-    flagged: students.filter(
-      (student) => student.status === "flagged",
-    ).length,
-    identityReview: students.filter(
-      student => student.identity_review_required === true
-        || student.face_check_help_required === true,
-    ).length,
-  };
+  const needle = query.trim().toLowerCase();
+  const visible = students.filter(s => tab === "all" ? true
+    : tab === "awaiting" ? s.status === "pending_grading" && !s.developer_demo
+    : tab === "in_progress" ? s.status === "in_progress"
+    : tab === "not_started" ? notStarted(s)
+    : tab === "graded" ? s.status === "graded"
+    : needsAttention(s))
+    .filter(s => !needle || [s.student_name, s.eid, s.email].some(value => value?.toLowerCase().includes(needle)));
 
-  const filteredStudents = students.filter((student) => {
-    if (statusFilter === "all") return true;
-    if (statusFilter === "not_started") {
-      return !student.session_id || !student.status;
-    }
-    if (statusFilter === "pending_grading") {
-      return student.status === statusFilter && !student.developer_demo;
-    }
-    return student.status === statusFilter;
-  });
+  const tabs: Array<[Tab, string]> = [["all", "All students"], ["awaiting", "Awaiting review"], ["in_progress", "In progress"],
+    ["not_started", "Not started"], ["graded", "Graded"], ["attention", "Needs attention"]];
+  const anySubmitted = students.some(reviewable);
 
   return (
-    <div className="professor-dashboard professor-progress-page">
-      <ProfessorHeader title="Student progress" />
+    <div className="pr-page professor-progress-page">
+      <ProfessorHeader current="exams" />
+      <main className="pr-main">
+        <nav aria-label="Breadcrumb"><ol className="pr-crumbs">
+          <li><a href="/professor/exams">My Exams</a></li>
+          <li>{exam?.title ?? "Exam"}</li>
+          <li aria-current="page">Submissions</li>
+        </ol></nav>
 
-      <main className="dashboard-main">
-        <a href="/professor/exams" className="back-to-exam-button progress-back-row">
-          <ArrowLeft size={16} aria-hidden="true" />
-          Back to My Exams
-        </a>
-        <section className="dashboard-welcome progress-heading">
+        <div className="pr-titlebar">
           <div>
-            {exam?.course && <p className="progress-heading-course">{exam.course}</p>}
-            <h1>{exam?.title || "Student Progress"}</h1>
-            <p>Who has taken this exam, who is still working, and which attempts are ready for you to review.</p>
+            <div className="pr-titleline">
+              <h1>{exam?.title ?? "Submissions"}</h1>
+              {exam?.course && <span className="pr-pill is-accent">{exam.course}</span>}
+              {exam?.status && <span className={`pr-pill ${exam.status === "published" ? "is-success" : "is-muted"}`}>
+                {exam.status === "published" ? "Published" : exam.status.replaceAll("_", " ")}</span>}
+            </div>
+            {!loading && !error && <p className="pr-sub">{counts.started} of {counts.all - counts.demos} students started · {counts.awaiting} awaiting review</p>}
           </div>
-
-          <div className="exam-download-actions">
-          <DownloadAllButton examId={examId} disabled={loading || !!error || !students.some(student =>
-            !student.developer_demo && ['pending_grading', 'flagged', 'graded'].includes(student.status ?? ''))} />
-          <button
-            type="button"
-            className="progress-refresh-button"
-            onClick={() => void loadProgress(true)}
-            disabled={loading || refreshing}
-          >
-            {refreshing ? (
-              <LoaderCircle size={16} className="progress-spin" />
-            ) : (
-              <RefreshCw size={16} />
-            )}
-            Refresh
-          </button>
+          <div className="pr-actions exam-download-actions">
+            <button type="button" className="pr-btn progress-refresh-button" onClick={() => void loadProgress(true)} disabled={loading || refreshing}>
+              {refreshing ? <LoaderCircle size={16} className="pr-spin" aria-hidden="true" /> : <RefreshCw size={16} aria-hidden="true" />}
+              Refresh
+            </button>
+            <DownloadAllButton examId={examId} disabled={loading || !!error || !anySubmitted} />
           </div>
-        </section>
+        </div>
 
-        {error && (
-          <section className="progress-error" role="alert">
-            <AlertCircle size={20} aria-hidden="true" />
-            <div>
-              <strong>Progress could not be loaded</strong>
-              <p>{error}</p>
-              <button
-                type="button"
-                onClick={() => void loadProgress(true)}
-              >
-                Try again
-              </button>
-            </div>
-          </section>
-        )}
-        {counts.demos > 0 && <aside className="developer-demo-note" aria-label="Saved developer demos">
-          <strong>{counts.demos} developer demo attempt{counts.demos === 1 ? "" : "s"}</strong>
-          <p>Labeled demos cannot receive grades and are excluded from the awaiting review count.</p>
-        </aside>}
+        {error && <section className="pr-alert is-danger" role="alert" style={{ marginTop: 20 }}>
+          <AlertCircle size={20} aria-hidden="true" />
+          <span><strong>Progress could not be loaded.</strong> {error}</span>
+          <button type="button" className="pr-btn is-small" onClick={() => void loadProgress(true)}>Try again</button>
+        </section>}
 
-        <section className="progress-summary" aria-label="Exam progress summary">
-          <button type="button" className="progress-summary-card" aria-pressed={filter === "all"}
-            onClick={() => setFilter("all")}>
-            <Users size={20} aria-hidden="true" />
-            <span>All students</span>
-            <strong>{loading ? "—" : counts.total}</strong>
-          </button>
+        <div className="pr-tabs" role="tablist" aria-label="Filter students by status">
+          {tabs.map(([key, label]) => <button key={key} type="button" role="tab" className="pr-tab" aria-selected={tab === key}
+            aria-controls="submissions-table" onClick={() => setTab(key)}>
+            {label}<span className={`pr-count${key === "attention" && counts.attention > 0 ? " is-alert" : ""}`}>{counts[key]}</span>
+          </button>)}
+        </div>
 
-          <button type="button" className="progress-summary-card" aria-pressed={filter === "not_started"}
-            onClick={() => setFilter("not_started")}>
-            <Clock3 size={20} aria-hidden="true" />
-            <span>Not started</span>
-            <strong>{loading ? "—" : counts.notStarted}</strong>
-          </button>
+        <div className="pr-toolbar">
+          <label className="pr-search">
+            <span className="pr-visually-hidden">Search students</span>
+            <Search size={16} aria-hidden="true" />
+            <input type="search" value={query} onChange={event => setQuery(event.target.value)} placeholder="Search by name, EID or email" />
+          </label>
+          {counts.demos > 0 && <p className="pr-note developer-demo-note" aria-label="Saved developer demos">
+            <span className="pr-pill is-dashed">{counts.demos} developer demo{counts.demos === 1 ? "" : "s"}</span>{" "}
+            shown but never graded or counted as awaiting review
+          </p>}
+        </div>
 
-          <button type="button" className="progress-summary-card" aria-pressed={filter === "in_progress"}
-            onClick={() => setFilter("in_progress")}>
-            <LoaderCircle size={20} aria-hidden="true" />
-            <span>In progress</span>
-            <strong>{loading ? "—" : counts.inProgress}</strong>
-          </button>
-
-          <button type="button" className="progress-summary-card" aria-pressed={filter === "awaiting"}
-            onClick={() => setFilter("awaiting")}>
-            <GraduationCap size={20} aria-hidden="true" />
-            <span>Awaiting review</span>
-            <strong>{loading ? "—" : counts.awaitingReview}</strong>
-          </button>
-          <button type="button" className="progress-summary-card" aria-pressed={filter === "photo"}
-            onClick={() => setFilter("photo")}>
-            <AlertCircle size={20} aria-hidden="true" />
-            <span>Photo check exceptions</span>
-            <strong>{loading ? "—" : counts.identityReview}</strong>
-          </button>
-        </section>
-
-        <section className="progress-table-section">
-          <div className="dashboard-section-heading">
-            <div>
-              <h2>{{ all: "All students", not_started: "Not started", in_progress: "In progress",
-                awaiting: "Awaiting review", photo: "Photo check exceptions" }[filter]}</h2>
-            </div>
-            {!loading && (
-              <span className="progress-count">
-                {visible.length} of {students.length} student{students.length === 1 ? "" : "s"}
-                {filter !== "all" && <button type="button" className="progress-filter-clear" onClick={() => setFilter("all")}>Show all</button>}
-              </span>
-            )}
-          </div>
-
-          {!loading && !error && students.length > 0 && (
-            <div className="progress-filter">
-              <label htmlFor="progress-status-filter">Filter students by status</label>
-              <select
-                id="progress-status-filter"
-                value={statusFilter}
-                onChange={(event) => setStatusFilter(event.target.value)}
-              >
-                <option value="all">All students</option>
-                <option value="not_started">Not started</option>
-                <option value="in_progress">In progress</option>
-                <option value="pending_grading">Awaiting review</option>
-                <option value="graded">Graded</option>
-                <option value="flagged">Flagged</option>
-                <option value="abandoned">Abandoned</option>
-              </select>
-            </div>
-          )}
-
-          {loading ? (
-            <div className="progress-empty-state" role="status">
-              <LoaderCircle size={24} className="progress-spin" />
-              <p>Loading student progress…</p>
-            </div>
-          ) : !error && students.length === 0 ? (
-            <div className="progress-empty-state">
-              <Users size={28} aria-hidden="true" />
-              <h3>No students on this roster</h3>
-              <p>Upload a student roster for this exam to see participation here.</p>
-            </div>
-          ) : !error && visible.length === 0 ? (
-            <div className="progress-empty-state">
-              <Users size={28} aria-hidden="true" />
-              <h3>No students match this filter</h3>
-              <p>Choose another status to see more students.</p>
-            </div>
-          ) : !error ? (
-            <div className="progress-table-wrap" role="region" aria-label="Student examination status" tabIndex={0}>
-              <table className="progress-table">
-                <thead>
-                  <tr>
-                    <th scope="col">Student</th>
-                    <th scope="col">EID</th>
-                    <th scope="col">Status</th>
-                    <th scope="col">Photo comparison</th>
-                    <th scope="col">Recording</th>
-                    <th scope="col">Started</th>
-                    <th scope="col">Elapsed</th>
-                    <th scope="col">Completed</th>
-                    <th scope="col">Remaining</th>
-                    <th scope="col">Actions</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {visible.map((student) => (
-                    <tr key={student.student_id}>
-                      <td>
-                        <div className="progress-student-name">
-                          <div>
-                            <strong>{student.student_name || "Unnamed student"}</strong>
-                            <span>{student.email}</span>
-                          </div>
-                        </div>
-                      </td>
-                      <td>{student.eid || "—"}</td>
-                      <td>
-                        <span className={statusClass(student)}>
-                          {student.developer_demo ? "Demo · no grading" : getStatus(student)}
-                        </span>
-                      </td>
-                      <td>
-                        {!student.session_id
-                          ? student.face_check_help_required
-                            ? `Blocked · ${student.face_check_attempt_count ?? 3} failed matches; professor help required`
-                            : (student.face_check_attempt_count ?? 0) > 0
-                              ? `${student.face_check_attempt_count} attempt${student.face_check_attempt_count === 1 ? "" : "s"} · not verified`
-                              : "Not checked"
-                          : student.identity_review_required && student.identity_check_completed === false && student.identity_verification_attempts === 0
-                            ? "Unverified: photo check skipped for testing"
-                          : student.identity_review_required
-                            ? student.identity_check_completed === false
-                              ? 'Identity unverified · professor review required'
-                              : `Review required · ${student.identity_verification_attempts ?? 3} failed matches`
-                            : student.identity_check_completed
-                              ? "No exception flagged"
-                              : "No photo-check record"}
-                      </td>
-                      <td>{student.video_recording_status ? recordingLabels[student.video_recording_status] : '-'}</td>
-                      <td>{formatDate(student.started_at)}</td>
-                      <td>{formatDuration(student.elapsed_seconds)}</td>
-                      <td>{formatDate(student.ended_at)}</td>
-                      <td>
-                        {student.session_id && student.status === "in_progress" && !student.developer_demo
-                          && student.video_recording_status === "recording" && (
-                            <a href={`/professor/exam-sessions/${encodeURIComponent(student.session_id)}/live`}>View live video</a>
-                          )}
-                        {student.session_id
-                          && ["pending_grading", "flagged", "graded"].includes(student.status || "")
-                          && !student.developer_demo
-                          && student.video_recording_status === "completed"
-                          ? (
-                            <a href={`/professor/exam-sessions/${encodeURIComponent(student.session_id)}/review`}>
-                              Review video and transcript
-                            </a>
-                          )
-                          : student.session_id
-                            && ["pending_grading", "flagged", "graded"].includes(student.status || "")
-                            && !student.developer_demo
-                            ? student.video_recording_status === "expired"
-                              ? "Recording expired"
-                              : "Recording incomplete"
-                          : student.session_id && student.status === "in_progress" && !student.developer_demo
-                              && student.video_recording_status === "recording" ? null : "—"}
-                      </td>
-                      <td>
-                        {!student.developer_demo &&
-                        student.session_id &&
-                        ["pending_grading", "flagged", "graded"].includes(student.status || "") ? (
-                          <div className="student-review-roster-actions">
-                            <a
-                              className="student-review-roster-link"
-                              href={`/professor/exams/${encodeURIComponent(examId || "")}/submissions/${encodeURIComponent(student.session_id)}`}
-                            >
-                              Review
-                            </a>
-                            <button
-                              type="button"
-                              className="student-review-roster-action"
-                              onClick={() => void downloadStudentTranscript(student.session_id!)}
-                            >
-                              Download transcripts
-                            </button>
-                            <button
-                              type="button"
-                              className="student-review-roster-action"
-                              onClick={() => void downloadStudentGrade(student.session_id!)}
-                            >
-                              Download recommended grade
-                            </button>
-                            <a className="student-review-roster-link"
-                              href={`/professor/exams/${encodeURIComponent(examId || '')}/submissions/${encodeURIComponent(student.session_id)}`}>
-                              Recording details
-                            </a>
-                            <a className="student-review-roster-link"
-                              href={`/professor/exam-sessions/${encodeURIComponent(student.session_id)}/review`}>
-                              Detailed assessment
-                            </a>
-                          </div>
-                        ) : "—"}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          ) : null}
-
-          {!loading && !error && students.length > 0 && (
-            <p className="progress-status-note">
-              {counts.completed} graded · {counts.flagged} flagged ·{" "}
-              {counts.awaitingReview} awaiting review
-            </p>
-          )}
-        </section>
+        <div className="pr-card pr-table-card" id="submissions-table">
+          {loading ? <div className="pr-empty" role="status"><LoaderCircle size={22} className="pr-spin" aria-hidden="true" /><p>Loading student progress…</p></div>
+          : !error && students.length === 0 ? <div className="pr-empty"><p>No students are assigned to this exam yet. Upload a roster in Manage exam.</p></div>
+          : !error && visible.length === 0 ? <div className="pr-empty"><p>No students match {needle ? `“${query.trim()}”` : "this filter"}.</p>
+              <button type="button" className="pr-btn is-small" onClick={() => { setTab("all"); setQuery(""); }}>Show all students</button></div>
+          : !error && <>
+            <table className="pr-table">
+              <thead><tr>
+                <th scope="col" style={{ width: "30%" }}>Student</th><th scope="col">Status</th><th scope="col">Checks</th>
+                <th scope="col">Submitted</th><th scope="col">Actions</th>
+              </tr></thead>
+              <tbody>
+                {visible.map(student => {
+                  const name = student.student_name || "Unnamed student";
+                  const live = student.session_id && student.status === "in_progress" && !student.developer_demo
+                    && student.video_recording_status === "recording";
+                  return <tr key={student.student_id}>
+                    <td><div className="pr-student">
+                      <span className="pr-avatar" aria-hidden="true">{initials(name)}</span>
+                      <div><strong>{name}</strong><small>{student.developer_demo ? "developer demo" : [student.eid, student.email].filter(Boolean).join(" · ")}</small></div>
+                    </div></td>
+                    <td>{statusPill(student)}</td>
+                    <td><div className="pr-checks">
+                      {photoCheck(student) || recordingCheck(student)
+                        ? <><Check1 check={photoCheck(student)} /><Check1 check={recordingCheck(student)} /></>
+                        : <span className="pr-muted">—</span>}
+                    </div></td>
+                    <td>{submitted(student)}</td>
+                    <td>
+                      {reviewable(student) ? <div className="pr-row-actions">
+                        <a className="pr-btn is-primary is-small" href={`/professor/exam-sessions/${encodeURIComponent(student.session_id!)}/review`}>Review</a>
+                        <OverflowMenu label={`More actions for ${name}`} items={[
+                          { label: "Download transcript", icon: <Download size={16} aria-hidden="true" />, onSelect: () => void downloadStudentTranscript(student.session_id!) },
+                          { label: "Download recommended grade", icon: <Download size={16} aria-hidden="true" />, onSelect: () => void downloadStudentGrade(student.session_id!) },
+                        ]} />
+                      </div>
+                      : live ? <a className="pr-btn is-small" href={`/professor/exam-sessions/${encodeURIComponent(student.session_id!)}/live`}>
+                          <Video size={16} aria-hidden="true" />Watch live</a>
+                      : <span className="pr-muted" aria-label="No actions">—</span>}
+                    </td>
+                  </tr>;
+                })}
+              </tbody>
+            </table>
+            <div className="pr-table-foot"><span>Showing {visible.length} of {students.length} students</span>
+              <span>{counts.graded} graded · {counts.attention} need attention · {counts.awaiting} awaiting review</span></div>
+          </>}
+        </div>
       </main>
     </div>
   );

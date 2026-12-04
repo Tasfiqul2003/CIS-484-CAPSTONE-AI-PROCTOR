@@ -79,7 +79,7 @@ def test_assessment_saves_scores_and_an_evaluation_for_each_answer(monkeypatch):
 
     def post(url, json, timeout):
         sent.update(json)
-        return Reply({"scores": [{"criterion": c["name"], "score": 7, "rationale": "ok"} for c in grading.DEFAULT_CRITERIA],
+        return Reply({"scores": [{"criterion": c["name"], "score": c["max_score"] - 1, "rationale": "ok"} for c in grading.DEFAULT_CRITERIA],
                       "questions": [{"sequence_num": 1, "evaluation": "Correct but brief."},
                                     {"sequence_num": 2, "evaluation": "Missing an example."},
                                     {"sequence_num": 9, "evaluation": "Not a real question number."}]})
@@ -87,7 +87,7 @@ def test_assessment_saves_scores_and_an_evaluation_for_each_answer(monkeypatch):
     monkeypatch.setattr(grading.httpx, "post", post)
     db = AssessDB()
     result = grading.assess_session(db, SID)  # automatic run: no professor
-    assert result["default_rubric"] is False and len(db.grades) == 3 and db.committed
+    assert result["default_rubric"] is False and len(db.grades) == len(grading.DEFAULT_CRITERIA) and db.committed
     assert [u["n"] for u in db.updates] == [1, 2]
     assert db.updates[1]["evaluation"] == "Missing an example."
     assert '"questions"' in sent["messages"][0]["content"]
@@ -167,7 +167,7 @@ def test_rubric_save_and_reset_to_default():
     with pytest.raises(ValidationError):
         grading.RubricRequest(criteria=[])
     result = grading.save_rubric(EXAM, grading.RubricRequest(criteria=grading.DEFAULT_CRITERIA), me, db)
-    assert result["default"] is False and len(db.saved["criteria"]) == 3
+    assert result["default"] is False and len(db.saved["criteria"]) == len(grading.DEFAULT_CRITERIA)
 
 
 def test_rubric_rejects_duplicate_names_and_other_professors():

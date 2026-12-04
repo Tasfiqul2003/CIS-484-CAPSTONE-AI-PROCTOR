@@ -28,6 +28,7 @@ const contextSaves=[];
 await page.route('**/*',async route=>{
   const request=route.request(),url=new URL(request.url());
   const json=(value,status=200)=>route.fulfill({status,contentType:'application/json',body:JSON.stringify(value)});
+if(url.pathname==='/api/auth/professor/recording-notifications')return json([]);
   if(url.pathname==='/api/auth/me')return json({role:'professor',professor_id:'synthetic-professor'});
 if(url.pathname==='/api/auth/professor/exams')return json([{id:exam,title:'Synthetic exam',course:'SYNTH'}]);
 if(url.pathname.endsWith('/bundle.js'))return route.fulfill({contentType:'application/javascript',body:script});

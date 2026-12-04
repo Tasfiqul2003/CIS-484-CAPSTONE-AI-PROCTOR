@@ -4,6 +4,8 @@ import "./index.css";
 import App from "./App";
 // Loaded last so the review fixes win without editing index.css.
 import "./styles/review-polish.css";
+// The professor redesign, after the review fixes so its pages are not restyled by them.
+import "./styles/professor-redesign.css";
 
 const rootElement = document.getElementById("root");
 

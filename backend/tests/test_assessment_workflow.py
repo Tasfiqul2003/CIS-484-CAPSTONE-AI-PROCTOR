@@ -207,11 +207,11 @@ def test_main_default_rubric_supports_explicit_manual_confirmation(api):
         db.execute(text("UPDATE exam_templates SET rubric='{}'"))
         db.execute(text("UPDATE exam_sessions SET assessment_rubric_snapshot=:rubric"), {'rubric':json.dumps({'criteria':grading.DEFAULT_CRITERIA})})
     response = client.put(f'/exam/{SESSION}/grades', json={'professor_id': PROF, 'grades': [
-        {'rubric_criterion': name, 'score': 6, 'professor_notes': 'Manually reviewed synthetic answer.'}
-        for name in ('Accuracy', 'Depth of understanding', 'Clarity of explanation')]})
+        {'rubric_criterion': c['name'], 'score': 1, 'professor_notes': 'Manually reviewed synthetic answer.'}
+        for c in grading.DEFAULT_CRITERIA]})
     assert response.status_code == 200, response.text
     assert response.json()['session_status'] == 'graded'
-    assert len(rows(engine)) == 3 and calls == []
+    assert len(rows(engine)) == len(grading.DEFAULT_CRITERIA) and calls == []
 
 
 @pytest.mark.parametrize('rubric',[None,{}, {'criteria':[]}, {'criteria':[{'name':'X','weight':0.5}]},

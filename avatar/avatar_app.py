@@ -110,7 +110,13 @@ CACHE_LOCK = threading.Lock()
 # Exam questions rendered ahead of time: (profile id, sentence) pairs, done one at a time between live requests.
 PRERENDER = queue.Queue()
 PRERENDER_SEEN = set()
-LIVE = {"speaking": 0}            # live speak requests in flight; advance rendering waits for these
+LIVE = {"speaking": 0, "waiting": 0}   # live requests rendering / waiting for the renderer; advance rendering yields to both
+LIVE_LOCK = threading.Lock()
+# How long a live request waits for the renderer. A new avatar renders its idle loop and every
+# stock line in the background right after it is ready; a live request must outwait one of those
+# clips instead of failing (it used to give up after one second, so previews and exams failed
+# for a minute or two after a new avatar was made).
+LIVE_WAIT_S = 120
 # One line per step (speech-to-text, voice, video, model call), with GPU memory in use. No student words are written.
 TIMING_LOG = os.environ.get("TIMING_LOG") or os.path.join(WORK, "logs", "timings.csv")
 TIMING_LOCK = threading.Lock()
@@ -343,7 +349,8 @@ def prerender_worker():
     while True:
         pid, sentence = PRERENDER.get()
         key, waited = (pid, sentence), 0.0
-        while not (STATE["ready"] and ACTIVE["id"] == pid and LIVE["speaking"] == 0):
+        # Checked before each clip: a live request that is waiting gets the renderer next.
+        while not (STATE["ready"] and ACTIVE["id"] == pid and LIVE["speaking"] == 0 and LIVE["waiting"] == 0):
             loading = (STATE.get("profile") or {}).get("id") == pid and not STATE.get("build_error")
             if (not loading and waited >= 10) or waited > 900:     # another avatar took over, or it never loaded
                 pid = None
@@ -700,7 +707,7 @@ def load_models():
             from chatterbox.tts import ChatterboxTTS
             STATE["progress"] = "Loading speech recognition"
             dev = os.environ.get("WHISPER_DEVICE", "cuda")   # "cpu" frees about 1 GB of GPU memory on a 16 GB card
-            whisper = WhisperModel("small", device=dev, compute_type="float16" if dev == "cuda" else "int8")
+            whisper = WhisperModel(os.environ.get("WHISPER_MODEL", "small"), device=dev, compute_type="float16" if dev == "cuda" else "int8")
             STATE["progress"] = "Loading the voice"
             tts = ChatterboxTTS.from_pretrained(device="cuda")
             if os.environ.get("CYBROS_SPEECH_ONLY") != "1":
@@ -1135,7 +1142,16 @@ async def service_speak(request: Request):
         return bad("Explicit profile required.", 422)
 
     def events():
-        if not PREP_LOCK.acquire(timeout=1):
+        # Counted as waiting before asking for the lock, so the background worker sees this
+        # request and stops after the clip it is on, instead of taking the lock straight back.
+        with LIVE_LOCK:
+            LIVE["waiting"] += 1
+        try:
+            acquired = PREP_LOCK.acquire(timeout=LIVE_WAIT_S)
+        finally:
+            with LIVE_LOCK:
+                LIVE["waiting"] -= 1
+        if not acquired:
             yield {"type": "error", "message": "Renderer busy."}
             return
         LIVE["speaking"] += 1

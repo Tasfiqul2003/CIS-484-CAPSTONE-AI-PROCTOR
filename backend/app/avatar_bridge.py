@@ -13,6 +13,7 @@ import json
 import os
 import re
 import time
+from datetime import datetime, timezone
 import jwt
 from .auth import get_secret
 from uuid import UUID
@@ -24,7 +25,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from .auth import require_professor
-from .avatar_lines import LEAD_LINES, PRERENDER_LINES
+from .avatar_lines import LEAD_LINES, PRERENDER_LINES, farewell_for, lead_for
 from .db import get_db
 from .student_auth import read_student_token
 
@@ -80,14 +81,16 @@ def snapshot_exam_profile(professor_id):
         raise HTTPException(503, "Examiner selection could not be frozen. Try again when the avatar service is reachable.") from None
 
 
-def _media_url(name, profile, session_id=None, professor_id=None):
+def _media_url(name, profile, session_id=None, professor_id=None, after_end=False):
     claims = {"aud": "avatar-media", "name": name, "profile": profile,
         "sid": session_id, "professor_id": professor_id, "exp": int(time.time()) + 300}
+    if after_end:
+        claims["after_end"] = True   # a farewell clip, playable briefly after the attempt ends
     token = jwt.encode(claims, get_secret(), algorithm="HS256")
     return f"/api/avatar/media/{name}?cap={token}"
 
 
-async def _relay_speech(said: str, lead: str = "", *, profile: str, session_id=None, professor_id=None, guard=None, retain=None, completed=None) -> StreamingResponse:
+async def _relay_speech(said: str, lead: str = "", *, profile: str, session_id=None, professor_id=None, guard=None, retain=None, completed=None, after_end=False) -> StreamingResponse:
     """Stream the avatar service's clips for `said`, with clip URLs rewritten to this backend.
     `lead` is a short stock line said first; it is sent as its own segment so its ready-made clip is used."""
     client = httpx.AsyncClient(timeout=httpx.Timeout(10, read=600))
@@ -121,7 +124,7 @@ async def _relay_speech(said: str, lead: str = "", *, profile: str, session_id=N
                     if guard:
                         guard()
                     metadata = await retain(name, event) if retain else None
-                    event = {"type": "clip", "url": metadata["audio_url"] if metadata else _media_url(name, profile, session_id, professor_id),
+                    event = {"type": "clip", "url": metadata["audio_url"] if metadata else _media_url(name, profile, session_id, professor_id, after_end),
                         "text": event.get("text", ""), "audio_s": event.get("audio_s"), "asset": metadata}
                 elif event.get("type") == "error":
                     event = {"type": "error", "message": "The avatar could not finish this clip."}
@@ -249,6 +252,69 @@ async def examiner_idle(session_id: UUID, authorization: str | None = Header(def
     return {"url": _media_url(name, target, session_id=str(session_id))}
 
 
+FAREWELL_WINDOW_S = 120   # how long after the last answer the farewell may still be fetched
+
+
+def _farewell_session(db: Session, session_id: str, authorization: str | None) -> None:
+    """The _active_session checks, except that an attempt ended in the last two minutes is allowed:
+    the exam ends when the last answer is saved, and the farewell is said just after."""
+    claims = read_student_token(authorization, expected_purpose="student_session")
+    if claims.get("session_id") != session_id:
+        raise HTTPException(403, "Student token does not match this session.")
+    row = db.execute(text("SELECT student_id, exam_template_id, status, ended_at FROM exam_sessions WHERE id = :id"),
+                     {"id": session_id}).mappings().first()
+    if row is None:
+        raise HTTPException(404, "Session not found.")
+    if claims.get("sub") != str(row["student_id"]) or claims.get("exam_template_id") != str(row["exam_template_id"]):
+        raise HTTPException(403, "Student token does not match this exam session.")
+    if row["status"] == "in_progress":
+        return
+    if not _ended_within_farewell_window(row["ended_at"]):
+        raise HTTPException(409, "This attempt ended too long ago for a farewell.")
+
+
+def _ended_within_farewell_window(ended) -> bool:
+    if isinstance(ended, str):
+        ended = datetime.fromisoformat(ended.replace("Z", "+00:00"))
+    if ended is not None and ended.tzinfo is None:
+        ended = ended.replace(tzinfo=timezone.utc)
+    return ended is not None and (datetime.now(timezone.utc) - ended).total_seconds() <= FAREWELL_WINDOW_S
+
+
+@router.get("/sessions/{session_id}/line")
+async def examiner_line(session_id: UUID, moment: str = Query(...), authorization: str | None = Header(default=None),
+                        db: Session = Depends(get_db)):
+    """A ready-made stock line around a question, as the same clip stream as /speak.
+
+    moment=lead: the greeting before the first question, otherwise an acknowledgement, or a
+    follow-up lead when the waiting question is a generated follow-up. moment=farewell: the
+    closing line, allowed for two minutes after the attempt ends. The server picks the words;
+    the client names only the moment, so a student cannot make the examiner say anything else.
+    These clips are not retained as question audio, so replaying a question never repeats them."""
+    if not _enabled():
+        raise HTTPException(404, "Not found.")
+    sid = str(session_id)
+    if moment == "lead":
+        _active_session(db, sid, authorization)
+        from .exam_speech import _authorized_context
+        # Capture is not required: a stock line uses no student audio, and the greeting is
+        # said before the first recording chunk has been accepted.
+        _, _, _, pending = _authorized_context(db, sid, authorization, require_capture=False)
+        source = db.execute(text("SELECT question_source FROM interactions WHERE id = :id"),
+                            {"id": str(pending["id"])}).scalar()
+        said = lead_for(sid, int(pending["sequence_num"]), source)
+    elif moment == "farewell":
+        _farewell_session(db, sid, authorization)
+        said = farewell_for(sid)
+    else:
+        raise HTTPException(422, "moment must be lead or farewell.")
+    db.rollback()   # hold no read transaction across the render wait
+    target = await _exam_avatar(db, sid)
+    await _wait_until_loaded(target)
+    # The farewell's clip is fetched after the attempt has ended, which /media otherwise refuses.
+    return await _relay_speech(said, profile=target, session_id=sid, after_end=(moment == "farewell"))
+
+
 @router.get("/media/{name}")
 async def media(name: str, cap: str = Query(default=""), db: Session = Depends(get_db)):
     """Clip files have random or content-hash names and no student data; <video> cannot send a bearer token."""
@@ -261,12 +327,16 @@ async def media(name: str, cap: str = Query(default=""), db: Session = Depends(g
     except (jwt.PyJWTError, ValueError):
         raise HTTPException(404, "Media capability is invalid or expired.") from None
     if claims.get("sid"):
-        row = db.execute(text("SELECT status, examiner_profile_snapshot FROM exam_sessions WHERE id = :id"),
+        row = db.execute(text("SELECT status, ended_at, examiner_profile_snapshot FROM exam_sessions WHERE id = :id"),
             {"id": claims["sid"]}).mappings().first()
         snapshot = row.get("examiner_profile_snapshot") if row else None
         if isinstance(snapshot, str):
             snapshot = json.loads(snapshot)
-        if not row or row["status"] != "in_progress" or not snapshot or snapshot.get("id") != claims["profile"]:
+        # An ended attempt's clips are refused, except one minted for its farewell, which is
+        # said just after the last answer ends the attempt, and only for the same short window.
+        open_ = row is not None and (row["status"] == "in_progress" or (
+            claims.get("after_end") is True and _ended_within_farewell_window(row.get("ended_at"))))
+        if not open_ or not snapshot or snapshot.get("id") != claims["profile"]:
             raise HTTPException(404, "Media is no longer available for this attempt.")
     elif not claims.get("professor_id"):
         raise HTTPException(404, "Media capability has no authorized scope.")

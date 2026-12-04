@@ -11,7 +11,7 @@ const bundle = await build({ stdin: { contents: `import React from 'react'; impo
   import Review from './src/pages/professor/ExamSessionReview'; import Login from './src/pages/professor/ProfessorLogin';
   createRoot(document.getElementById('root')).render(location.pathname.endsWith('/review') ? <Review/> : <Login/>);`,
   resolveDir: fileURLToPath(new URL('..', import.meta.url)), loader: 'tsx' },
-  bundle: true, write: false, jsx: 'automatic', define: { 'process.env.NODE_ENV': '"test"' }, logLevel: 'silent' });
+  bundle: true, write: false, jsx: 'automatic', loader: { '.css': 'empty' }, define: { 'process.env.NODE_ENV': '"test"' }, logLevel: 'silent' });
 const browser = await chromium.launch({ headless: true,
   executablePath: process.env.AVATAR_CHROME_PATH || 'C:/Program Files/Google/Chrome/Application/chrome.exe' });
 try {
@@ -39,6 +39,10 @@ try {
           machine_transcript_draft: 'Original machine draft', transcript_source: 'confirmed_transcript',
           response_media_status: 'available', answer_timestamp_start: 10, answer_timestamp_end: 12 }],
     } });
+    if (url.pathname === `/api/exam/sessions/${session}/recording-review`) return route.fulfill({ json: {
+      status: 'completed', failure_reason: null, playable: true, transcript_status: 'completed',
+      generated_transcript: 'Synthetic generated speech.', expires_at: '2027-11-16T04:59:59Z' } });
+    if (url.pathname === '/api/auth/professor/recording-notifications') return route.fulfill({ json: [] });
     if (url.pathname === '/api/auth/login') return route.fulfill({ status: 503, json: { detail: 'incorrect password' } });
     if (url.pathname.startsWith('/api/')) unexpectedApi.push({ path: url.pathname, method: route.request().method() });
     if (url.pathname.endsWith('.webm')) return route.fulfill({ status: 404, body: '' });

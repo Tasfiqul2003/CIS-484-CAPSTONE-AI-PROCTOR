@@ -1,7 +1,6 @@
-
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import ProfessorHeader from "../../components/professor/ProfessorHeader";
-import ExamRow from "../../components/professor/ExamRow";
+import ExamList from "../../components/professor/ExamList";
 
 type Exam = {
   id: string;
@@ -15,6 +14,7 @@ type Exam = {
   submission_count: number;
   in_progress_count: number;
   flagged_count: number;
+  awaiting_grading_count?: number;
   submitted_student_count?: number;
   roster_count?: number;
 };
@@ -43,279 +43,63 @@ function getErrorMessage(data: any, fallback: string): string {
   return fallback;
 }
 
+/** Every exam the professor owns, filterable and searchable. Exams are created with the create-exam wizard. */
 export default function ProfessorExams() {
   const [exams, setExams] = useState<Exam[]>([]);
   const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
-  const [showCreate, setShowCreate] = useState(false);
-  const [course, setCourse] = useState("");
-  const [name, setName] = useState("");
-  const [description, setDescription] = useState("");
-  const [selectedIcon, setSelectedIcon] = useState("🎙️");
-
-  async function loadExams() {
-    const response = await fetch("/api/auth/professor/exams", {
-      credentials: "include",
-    });
-
+  const loadExams = useCallback(async () => {
+    const response = await fetch("/api/auth/professor/exams", { credentials: "include" });
     const data = await response.json().catch(() => null);
-
     if (!response.ok) {
       if (response.status === 401 || response.status === 403) {
         window.location.href = "/professor/login";
         return;
       }
-
-      throw new Error(
-        getErrorMessage(data, "Unable to load your examinations.")
-      );
+      throw new Error(getErrorMessage(data, "Unable to load your examinations."));
     }
-
     setExams(data ?? []);
-  }
+  }, []);
 
   useEffect(() => {
     async function initialize() {
       try {
         setError("");
-
-        const userResponse = await fetch("/api/auth/me", {
-          credentials: "include",
-        });
-
+        const userResponse = await fetch("/api/auth/me", { credentials: "include" });
         if (!userResponse.ok) {
           window.location.href = "/professor/login";
           return;
         }
-
         const user = await userResponse.json();
-
         if (user.role !== "professor") {
           setError("This account does not have professor access.");
           return;
         }
-
         await loadExams();
       } catch (err) {
-        setError(
-          err instanceof Error
-            ? err.message
-            : "Unable to connect to the server."
-        );
+        setError(err instanceof Error ? err.message : "Unable to connect to the server.");
       } finally {
         setLoading(false);
       }
     }
-
     initialize();
-  }, []);
-
-  async function togglePublication(exam: Exam) {
-    setSaving(true);
-    setError("");
-
-    try {
-      const action = exam.status === "published" ? "unpublish" : "publish";
-      const response = await fetch(
-        `/api/exam/templates/${exam.id}/${action}`,
-        {
-          method: "POST",
-          credentials: "include",
-        }
-      );
-
-      const data = await response.json().catch(() => ({}));
-
-      if (!response.ok) {
-        throw new Error(
-          getErrorMessage(data, `Unable to ${action} this exam.`)
-        );
-      }
-
-      await loadExams();
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Unable to update exam status."
-      );
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  async function createExam() {
-    if (!course.trim() || !name.trim()) {
-      setError("Please enter a course and exam name.");
-      return;
-    }
-
-    setSaving(true);
-    setError("");
-
-    try {
-      const response = await fetch("/api/exam/templates", {
-        method: "POST",
-        credentials: "include",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          course: course.trim(),
-          title: name.trim(),
-          description: description.trim(),
-          icon: selectedIcon,
-        }),
-      });
-
-      const data = await response.json().catch(() => ({}));
-
-      if (!response.ok) {
-        throw new Error(
-          getErrorMessage(data, "Unable to create the examination.")
-        );
-      }
-
-      // Reload the database-backed list.
-      await loadExams();
-
-      setCourse("");
-      setName("");
-      setDescription("");
-      setSelectedIcon("🎙️");
-      setShowCreate(false);
-    } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : "Unable to create the examination."
-      );
-    } finally {
-      setSaving(false);
-    }
-  }
+  }, [loadExams]);
 
   return (
-    <div className="professor-exams-page">
-      <ProfessorHeader title="My exams" current="exams" />
-
-      <main className="professor-exams-content">
-        <div className="professor-exams-heading">
+    <div className="pr-page professor-exams-page">
+      <ProfessorHeader current="exams" />
+      <main className="pr-main">
+        <div className="pr-titlebar" style={{ marginTop: 4 }}>
           <div>
-            <p className="eyebrow">PROFESSOR PORTAL</p>
             <h1>My Exams</h1>
-            <p>Create, organize, and manage your oral examinations.</p>
+            <p className="pr-sub">Every exam you have created, published or still in draft.</p>
           </div>
-
-          <button
-            type="button"
-            className="create-exam-button"
-            onClick={() => {
-              setError("");
-              setShowCreate((current) => !current);
-            }}
-          >
-            + Create Exam
-          </button>
+          <a className="pr-btn is-primary" href="/professor/exams/new">+ Create exam</a>
         </div>
-
-        {error && (
-          <p role="alert" className="exam-error">
-            {error}
-          </p>
-        )}
-
-        {showCreate && (
-          <section className="create-exam-card">
-            <div className="section-heading">
-              <p className="eyebrow">NEW EXAMINATION</p>
-              <h2>Create Exam</h2>
-            </div>
-
-            <label htmlFor="exam-course">Course</label>
-            <input
-              id="exam-course"
-              type="text"
-              value={course}
-              onChange={(event) => setCourse(event.target.value)}
-              placeholder="Example: CIS 484"
-              disabled={saving}
-            />
-
-            <label htmlFor="exam-name">Exam Name</label>
-            <input
-              id="exam-name"
-              type="text"
-              value={name}
-              onChange={(event) => setName(event.target.value)}
-              placeholder="Example: Oral Examination"
-              disabled={saving}
-            />
-
-            <label htmlFor="exam-description">Description</label>
-            <textarea
-              id="exam-description"
-              value={description}
-              onChange={(event) => setDescription(event.target.value)}
-              placeholder="Describe this examination..."
-              rows={4}
-              disabled={saving}
-            />
-
-            <label htmlFor="exam-icon">Exam Icon</label>
-            <select
-              id="exam-icon"
-              value={selectedIcon}
-              onChange={(event) => setSelectedIcon(event.target.value)}
-              disabled={saving}
-            >
-              <option value="🎙️">🎙️ Oral Exam</option>
-              <option value="📚">📚 Course</option>
-              <option value="💻">💻 Technology</option>
-              <option value="📊">📊 Business</option>
-              <option value="🔬">🔬 Science</option>
-              <option value="🌎">🌎 Other</option>
-            </select>
-
-            <div className="create-exam-actions">
-              <button
-                type="button"
-                className="cancel-exam-button"
-                onClick={() => {
-                  setShowCreate(false);
-                  setError("");
-                }}
-                disabled={saving}
-              >
-                Cancel
-              </button>
-
-              <button
-                type="button"
-                className="save-exam-button"
-                onClick={createExam}
-                disabled={saving}
-              >
-                {saving ? "Creating..." : "Create Exam"}
-              </button>
-            </div>
-          </section>
-        )}
-
-        {loading ? (
-          <p>Loading your examinations...</p>
-        ) : exams.length === 0 ? (
-          <section className="create-exam-card">
-            <h2>No examinations yet</h2>
-            <p>Create your first exam to get started.</p>
-          </section>
-        ) : (
-          <ul className="exam-rows" aria-label="Your examinations">
-            {exams.map((exam) => (
-              <ExamRow key={exam.id} exam={exam} busy={saving} onTogglePublication={() => togglePublication(exam)} />
-            ))}
-          </ul>
-        )}
+        {error && <p role="alert" className="pr-alert is-danger" style={{ marginTop: 16 }}>{error}</p>}
+        {loading ? <p role="status" style={{ marginTop: 24 }}>Loading your exams…</p>
+          : <ExamList exams={exams} onChanged={loadExams} label="My exams" />}
       </main>
     </div>
   );

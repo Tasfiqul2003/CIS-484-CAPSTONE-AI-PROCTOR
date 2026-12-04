@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import ExamStageAvatar from '../avatar/ExamStageAvatar';
 import { loadSessionPresentation, saveSessionPresentation, type SessionPresentation } from '../avatar/sessionPresentation';
-import { streamAvatarSpeech, fetchExaminerIdle, type AvatarClip } from '../avatar/avatarService';
+import { streamAvatarSpeech, fetchExaminerIdle, fetchExaminerLine, type AvatarClip } from '../avatar/avatarService';
 import { isRepeatRequest, isClarifyRequest } from '../avatar/voiceCommands';
 import { loadAssistance, requestAssistance, completeAssistance } from '../avatar/sessionAssistance';
 import type { StudentPreferences } from '../student-settings/studentSettings';
@@ -30,6 +30,9 @@ type Props = {
   onMediaElement: (element: HTMLVideoElement | null) => void;
   onResumeAudio?: () => Promise<void>;
   onObservation?: (kind: MediaEventKind, sequence: number, assetId?: string) => Promise<unknown>;
+  /** Set once the last answer is saved: the examiner says goodbye, then calls onFarewellDone. */
+  farewell?: boolean;
+  onFarewellDone?: () => void;
 };
 const LINES = {
   retry: 'I could not make out your answer. Take your time and try again, or say move on.',
@@ -49,7 +52,7 @@ function delay(ms: number, signal: AbortSignal) {
 
 /** A question (including a server-selected follow-up) owns exactly one cancellable oral loop. */
 export default function AutomaticOralExam(props: Props) {
-  const { sessionId, token, sequence, question, disabled, flashhead, poster = '' } = props;
+  const { sessionId, token, sequence, question, disabled, flashhead } = props;
   const [presentation, setPresentation] = useState<SessionPresentation | null>(null);
   const [environmentError, setEnvironmentError] = useState('');
   const [environmentStatus, setEnvironmentStatus] = useState('');
@@ -88,7 +91,7 @@ export default function AutomaticOralExam(props: Props) {
       if (generation === environmentGeneration.current) setEnvironmentSaving(false);
     }
   }
-  const [phase, setPhase] = useState<Phase>('countdown');
+  const [phase, setPhase] = useState<Phase>(() => props.flashhead ? 'preparing' : 'countdown');
   const [countdown, setCountdown] = useState(5);
   const [caption, setCaption] = useState('');
   const [spokenCaption, setSpokenCaption] = useState('');
@@ -112,6 +115,8 @@ export default function AutomaticOralExam(props: Props) {
   const [idle, setIdle] = useState('');
   const media = useRef<HTMLVideoElement | null>(null);
   const begun = useRef(false);
+  // The question whose lead-in was already said, so resuming after an error does not repeat it.
+  const ledSequence = useRef(0);
   const attach = useCallback((element: HTMLVideoElement | null) => {
     media.current = element; latest.current.onMediaElement(element);
   }, []);
@@ -120,9 +125,57 @@ export default function AutomaticOralExam(props: Props) {
     setIdle('');
     if (!flashhead) return;
     const controller = new AbortController();
-    void fetchExaminerIdle(sessionId, token, controller.signal).then(url => { if (!controller.signal.aborted) setIdle(url); });
-    return () => controller.abort();
+    // The first ask of an attempt answers 409 while the attempt is still
+    // being opened, so asking once on mount left the stage with no idle
+    // clip for the rest of the exam. Keep asking until one arrives.
+    // Each answer carries a fresh media token, so a later answer from a request
+    // still in flight would be a new src and restart the clip. Keep the first.
+    let timer = 0;
+    let found = false;
+    const find = () => void fetchExaminerIdle(sessionId, token, controller.signal).then(url => {
+      if (found || controller.signal.aborted || !url) return;
+      found = true;
+      window.clearInterval(timer);
+      setIdle(url);
+    });
+    find();
+    timer = window.setInterval(find, 3000);
+    return () => { window.clearInterval(timer); controller.abort(); };
   }, [sessionId, token, flashhead]);
+
+  // After the last answer: the examiner says goodbye on the stage, so it is seen and recorded
+  // like every other line, then the page may finish. onFarewellDone is always called.
+  useEffect(() => {
+    if (!props.farewell) return;
+    const controller = new AbortController();
+    const signal = controller.signal;
+    void (async () => {
+      const element = media.current;
+      if (!flashhead || !element) return;
+      // A background render holds the renderer and a request waits only a second for it,
+      // so try again a few times within the page's 15-second allowance.
+      let clips = await fetchExaminerLine(sessionId, token, 'farewell', signal);
+      for (let tries = 1; !clips.length && tries < 4; tries++) {
+        await delay(1500, signal);
+        clips = await fetchExaminerLine(sessionId, token, 'farewell', signal);
+      }
+      for (const clip of clips) {
+        if (signal.aborted) return;
+        setCaption(clip.text); setSpokenCaption(clip.text);
+        element.volume = (latest.current.preferences?.volume ?? 70) / 100;
+        await playExaminerAudio(element, clip.url, signal, {
+          resumeAudio: () => latest.current.onResumeAudio?.() ?? Promise.resolve(),
+          onReady: () => undefined,
+          onStarted: () => { if (!signal.aborted) setPhase('speaking'); },
+          onBlocked: () => undefined,
+        });
+      }
+    })().catch(() => undefined).finally(() => {
+      if (!signal.aborted) setPhase('paused');
+      latest.current.onFarewellDone?.();
+    });
+    return () => controller.abort();
+  }, [props.farewell, sessionId, token, flashhead]);
 
   useEffect(() => {
     if (disabled) { setPhase('paused'); return; }
@@ -219,6 +272,21 @@ export default function AutomaticOralExam(props: Props) {
       }
       check();
     };
+    // The examiner's ready-made line before this question: the greeting before the first, then
+    // an acknowledgement, or a follow-up lead before a follow-up. The server picks the words.
+    // These clips are not retained question audio, and a failure only skips the line.
+    const lead = async () => {
+      let clips = await fetchExaminerLine(sessionId, token, 'lead', signal); check();
+      // The first ask can arrive while the attempt is still opening, as the idle clip's does.
+      for (let tries = 1; !clips.length && !begun.current && tries < 3; tries++) {
+        await delay(1500, signal);
+        clips = await fetchExaminerLine(sessionId, token, 'lead', signal); check();
+      }
+      for (const clip of clips) {
+        setCaption(clip.text); setSpokenCaption(clip.text);
+        try { await play(clip.url); } catch { check(); return; }
+      }
+    };
     const assist = async (action: 'repeat' | 'clarification') => {
       setPhase('processing');
       const state = await loadAssistance(sessionId, token, sequence, signal); check();
@@ -242,11 +310,14 @@ export default function AutomaticOralExam(props: Props) {
       const capabilities = await (await request('capabilities')).json(); check();
       if (!capabilities.transcription?.available || (!flashhead && !capabilities.synthesis?.available))
         throw new Error(capabilities.unavailable_notice || 'Speech input and examiner audio must be available before the spoken exam can continue.');
-      if (!begun.current) {
+      if (flashhead) {
+        // The greeting replaces the countdown; later questions get their acknowledgement here.
+        if (ledSequence.current !== sequence) { ledSequence.current = sequence; await lead(); }
+      } else if (!begun.current) {
         setPhase('countdown');
         for (let seconds = 5; seconds > 0; seconds--) { setCountdown(seconds); await delay(1000, signal); }
-        begun.current = true;
       }
+      begun.current = true;
       await say('question');
       let attempts = 0;
       while (!signal.aborted) {
@@ -319,9 +390,8 @@ export default function AutomaticOralExam(props: Props) {
       <ExamStageAvatar avatar={preferences?.avatar} background={preferences?.background}
         customAvatar={presentation?.policy.defaults.customAvatar} customBackground={presentation?.policy.defaults.customBackground}>
       {flashhead && <div className="automatic-examiner-media">
-      {(!idle && !poster && phase !== 'speaking') && <span className="automatic-examiner-waiting">Examiner getting ready…</span>}
+      {(!idle && phase !== 'speaking') && <span className="automatic-examiner-waiting">Examiner getting ready…</span>}
       {flashhead && idle && phase !== 'speaking' && <video className="automatic-examiner-poster" src={idle} autoPlay loop muted playsInline aria-hidden="true" />}
-      {flashhead && !idle && poster && phase !== 'speaking' && <img className="automatic-examiner-poster" src={poster} alt="Examiner" />}
       </div>}
       </ExamStageAvatar>
       <video ref={attach} playsInline preload="auto" className={flashhead && phase === 'speaking' ? 'automatic-examiner-video' : 'automatic-examiner-audio'} />

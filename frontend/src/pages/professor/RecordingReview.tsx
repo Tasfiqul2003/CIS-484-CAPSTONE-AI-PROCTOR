@@ -40,7 +40,7 @@ export function RecordingEvidence({ sessionId, data, showPlayback = true }: { se
     {data.expires_at && data.status !== 'expired' && <p>
       Recording and speech transcript expiry: <time dateTime={data.expires_at}>{data.expires_at}</time>
     </p>}
-    <h3>Generated speech transcript</h3>
+    <p><strong>Generated speech transcript</strong></p>
     {data.transcript_status === 'completed' && data.generated_transcript !== null
       ? <>
         <p><a href={`/api/exam/sessions/${encodeURIComponent(sessionId)}/speech-transcript`} download>Download speech transcript (.txt)</a></p>

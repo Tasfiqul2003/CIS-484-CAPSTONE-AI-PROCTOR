@@ -74,6 +74,7 @@ await context.route('**/*', async (route) => {
     return respond({ id: 'synthetic-account', professor_id: instructor, username: 'Synthetic Instructor', role: 'professor' });
   }
   if (url.pathname === '/api/auth/professor/exams') return respond(exams);
+  if (url.pathname === '/api/auth/professor/recording-notifications') return respond([]);
   if (/^\/api\/exam\/templates\/synthetic-exam-[ab]\/avatar-policy$/.test(url.pathname)) {
     // This regression suite exercises local drafts only; the saved-policy API is
     // covered by exam-policy-browser.test.mjs. No real backend is contacted.
@@ -173,8 +174,8 @@ async function openPreview() {
 
 await check('Open settings through dashboard and exam management', async () => {
   await page.goto(`${baseUrl}/professor/dashboard`);
-  const card = page.locator('li.exam-row').filter({ has: page.getByRole('heading', { name: 'Synthetic Avatar Exam A', exact: true }) });
-  await card.getByRole('link', { name: 'Manage exam', exact: true }).click();
+  const card = page.locator('li.pr-exam').filter({ has: page.getByRole('heading', { name: 'Synthetic Avatar Exam A', exact: true }) });
+  await card.getByRole('link', { name: /^(Manage|Finish setup)$/ }).click();
   await page.getByRole('link', { name: 'Avatar & Interaction', exact: true }).click();
   await ensureAvatarEditor();
   assert.match(await page.locator('.avatar-settings').innerText(), /exam permissions/i);
@@ -660,7 +661,7 @@ await check('Existing question, material, and dashboard navigation', async () =>
   await page.getByRole('heading', { name: 'Course Materials', exact: true }).waitFor();
   await page.getByRole('link', {name:'Overview',exact:true}).click();
   await page.getByRole('link', { name: 'Dashboard', exact: true }).click();
-  await page.getByRole('heading', { name: 'Your examinations', exact: true }).waitFor();
+  await page.getByRole('region', { name: 'Your examinations', exact: true }).waitFor();
 });
 
 await check('Form labels and keyboard focus', async () => {

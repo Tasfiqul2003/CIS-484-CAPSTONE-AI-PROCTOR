@@ -13,9 +13,11 @@ mkdir -p logs
 CB="$WORK/miniconda/envs/chatterbox/bin"; FH="$WORK/miniconda/envs/flashhead/bin"   # env pythons, no conda activate
 
 export WORK HF_HOME="$WORK/hf" HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1
-export LLM="$MODEL" HOST=127.0.0.1 PORT="$APP_PORT" FH_PORT
+export LLM="$MODEL" HOST="${HOST:-127.0.0.1}" PORT="$APP_PORT" FH_PORT
 export OLLAMA_URL="http://127.0.0.1:$OLLAMA_PORT" RENDER_URL="http://127.0.0.1:$FH_PORT"
 export FH_DIR="$WORK/SoulX-FlashHead" FH_IMAGE="$WORK/professor.jpg"
+export WHISPER_MODEL="$WORK/faster-whisper-small"
+export PYTHONPATH="$WORK/SoulX-FlashHead:${PYTHONPATH:-}"
 
 # Starting right after pkill is the normal way to restart, and a killed process takes a moment to let
 # go of its socket, so wait rather than losing the race and exiting.
@@ -61,4 +63,4 @@ if [ "$worker_ready" != true ] || ! kill -0 "$WORKER" 2>/dev/null; then
   echo "Render worker readiness timed out or worker exited; app was not started." >&2; exit 1
 fi
 echo "Render worker is up. Web app: http://127.0.0.1:$APP_PORT (tunnel it to your laptop)."
-PATH="$CB:$PATH" "$CB/python" "$WORK/avatar_app.py" 2>&1 | tee logs/app.log
+PATH="$CB:$PATH" LD_LIBRARY_PATH="$CB/../lib/python3.11/site-packages/nvidia/cudnn/lib:$CB/../lib/python3.11/site-packages/nvidia/cublas/lib:${LD_LIBRARY_PATH:-}" "$CB/python" "$WORK/avatar_app.py" 2>&1 | tee logs/app.log

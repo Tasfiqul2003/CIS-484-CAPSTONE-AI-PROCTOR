@@ -24,7 +24,7 @@ function pcm(seconds,frequency=440){
 }
 const recording=pcm(2),questionOne=pcm(2,440),questionTwo=pcm(2,660);
 const bundle=await build({stdin:{contents:`import React from 'react';import{createRoot}from'react-dom/client';
-  import './src/index.css';import './src/styles/exam-ui-tokens.css';import './src/styles/review-polish.css';
+  import './src/index.css';import './src/styles/exam-ui-tokens.css';import './src/styles/review-polish.css';import './src/styles/professor-redesign.css';
   import Review from './src/pages/professor/ExamSessionReview';
   const root=createRoot(document.getElementById('root'));window.unmountReview=()=>root.unmount();root.render(<Review/>);`,resolveDir:frontend,loader:'tsx'},
   bundle:true,write:false,outdir:'saved-review-browser-memory',jsx:'automatic',define:{'process.env.NODE_ENV':'"test"'},logLevel:'silent'});
@@ -64,6 +64,7 @@ await page.route('**/*',async route=>{
   if(url.pathname==='/bundle.css')return route.fulfill({contentType:'text/css',body:css});
   if(!url.pathname.startsWith('/api/'))return route.fulfill({contentType:'text/html',body:'<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/bundle.css"></head><body><div id="root"></div><script src="/bundle.js"></script></body></html>'});
   calls.push({path:url.pathname,method:request.method(),range:request.headers().range});
+  if(request.method()==='GET'&&url.pathname==='/api/auth/professor/recording-notifications')return route.fulfill({json:[]});
   if(request.method()==='GET'&&url.pathname==='/api/auth/me')return route.fulfill({json:{
     role:'professor',professor_id:'50000000-0000-4000-8000-000000000001',
   }});
@@ -72,6 +73,9 @@ await page.route('**/*',async route=>{
       recording_expires_at:mode==='expired-recording'?'2020-01-01T00:00:00Z':'2027-11-16T04:59:59Z'},
     grades:[],rubric_criteria:[{name:'Synthetic Accuracy',description:'Private synthetic professor criterion.',max_score:10}],rubric_error:null,
   }});
+  if(url.pathname.endsWith('/recording-review'))return route.fulfill({json:{status:mode==='expired-recording'?'expired':'completed',
+    failure_reason:null,playable:mode!=='expired-recording',transcript_status:'completed',generated_transcript:'Synthetic generated speech.',
+    expires_at:mode==='expired-recording'?'2020-01-01T00:00:00Z':'2027-11-16T04:59:59Z'}});
   if(url.pathname.endsWith('/review'))return route.fulfill({status:mode==='denied'?403:200,contentType:'application/json',body:JSON.stringify(mode==='denied'?{detail:'Synthetic professor access denied.'}:fixture())});
   let bytes;
     if(url.pathname.endsWith('/video')){
@@ -87,7 +91,8 @@ await page.route('**/*',async route=>{
 });
 async function reset(next='ordinary'){
   mode=next;calls=[];await page.goto(`http://127.0.0.1:52393/professor/exam-sessions/${session}/review?case=${++caseId}`);
-  await page.getByText('Professor review',{exact:true}).waitFor({state:'attached'});
+  // The page is mounted once its breadcrumb is (the header no longer repeats a page label).
+  await page.getByRole('navigation',{name:'Breadcrumb'}).waitFor({state:'attached'});
   if(next==='denied')await page.getByRole('alert').waitFor();
   else await page.getByRole('heading',{name:'Synthetic question 1',exact:true}).waitFor();
 }

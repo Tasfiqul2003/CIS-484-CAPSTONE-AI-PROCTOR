@@ -139,7 +139,9 @@ def frame_set_matches(scores: list[float]) -> bool:
 
 
 def face_check_decision(matched: bool, attempts_so_far: int) -> dict[str, int | str | bool]:
-    attempts = attempts_so_far + 1
+    # A match must not consume the non-match budget: attempt_count is
+    # CHECK (0..3), so repeat verification inside the recent window overflowed it.
+    attempts = 1 if matched else min(attempts_so_far + 1, 3)
     review_required = not matched and attempts >= 3
     return {
         "attempt": attempts,

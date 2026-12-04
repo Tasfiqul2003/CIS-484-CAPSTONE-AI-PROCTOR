@@ -107,6 +107,15 @@ export default function StudentExam() {
   const [question, setQuestion] = useState("");
   // A short line the talking examiner says before the next bank question ("Thank you.").
   const [reaction, setReaction] = useState("");
+  // The examiner's goodbye after the last answer; the exam finishes once it is said, or after 15 s.
+  const [farewell, setFarewell] = useState(false);
+  const farewellDone = useRef<(() => void) | null>(null);
+  const sayFarewell = useCallback(() => new Promise<void>(resolve => {
+    const finish = () => { window.clearTimeout(timer); farewellDone.current = null; resolve(); };
+    const timer = window.setTimeout(finish, 15000);
+    farewellDone.current = finish;
+    setFarewell(true);
+  }), []);
   const [questionNumber, setQuestionNumber] = useState(1);
   const [completedQuestions, setCompletedQuestions] = useState(0);
   const [answer, setAnswer] = useState("");
@@ -748,6 +757,8 @@ export default function StudentExam() {
       if (result.done) {
         clock.current = null;
         setCompletedQuestions(questionNumber);
+        // Said before finalizing, while the recording still runs, so the goodbye is in it.
+        if (avatarOn && !keyboardMode && !developerMinimal && !interruptedRecording) await sayFarewell();
         await finalizeCompletedExam();
         return;
       }
@@ -823,6 +834,11 @@ export default function StudentExam() {
     captureRequired,
     recordingError,
     finalizeCompletedExam,
+    avatarOn,
+    keyboardMode,
+    developerMinimal,
+    interruptedRecording,
+    sayFarewell,
   ]);
 
   useEffect(() => {
@@ -1186,6 +1202,7 @@ export default function StudentExam() {
         sessionId={sessionId} token={sessionToken.current} sequence={questionNumber} question={questionText}
         disabled={endRequested || submitting || expired || (!demoAttempt && (!recordingActive || Boolean(recordingError)))}
         flashhead={avatarOn} poster={poster} stream={recordingActive ? mediaStream.current : null}
+        farewell={farewell} onFarewellDone={() => farewellDone.current?.()}
         preferences={environmentPreferences} onTiming={updateClock} onMediaElement={examinerElement} onObservation={recordMediaObservation}
         onResumeAudio={() => recordingMix.current?.resume() ?? Promise.resolve()}
         onAnswer={(text, metadata) => {

@@ -1,11 +1,13 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
 
 type Criterion = { name: string; description?: string; max_score: number };
 type Grade = { rubric_criterion: string; max_score: number; model_suggested_score: number | null;
   score: number | null; professor_notes: string | null; graded_at?: string | null };
 type Report = { session: { status: string; developer_demo?: boolean; recording_status?: string;
   recording_expires_at?: string | null }; grades: Grade[]; rubric_criteria: Criterion[]; rubric_error?: string | null };
-type Props = { sessionId: string; onConfirmed?: (status: string) => void };
+type Props = { sessionId: string; onConfirmed?: (status: string) => void;
+  /** Shown under the heading: the AI assessment's progress, from the page. */ aiStatus?: ReactNode;
+  /** Which rubric this is, with a link to change it. */ rubricNote?: ReactNode };
 type RequestContext = { generation: number; sessionId: string };
 
 async function readAssessment(response: Response) {
@@ -18,7 +20,7 @@ function professorNotes(value: string | null) {
   return (value ?? '').split('\n').filter(line => !line.startsWith('[AI rationale]')).join('\n').trim();
 }
 
-export default function ProvisionalAssessment({ sessionId, onConfirmed }: Props) {
+export default function ProvisionalAssessment({ sessionId, onConfirmed, aiStatus, rubricNote }: Props) {
   const [loadedReport, setReport] = useState<Report | null>(null);
   const [loadedSessionId,setLoadedSessionId]=useState('');
   const [professorId, setProfessorId] = useState('');
@@ -151,38 +153,71 @@ export default function ProvisionalAssessment({ sessionId, onConfirmed }: Props)
     }
   }
 
-  return <section className="question-builder" aria-labelledby="provisional-assessment-heading">
+  const suggestedTotal = rows.reduce((sum, row) => sum + (row.model_suggested_score ?? 0), 0);
+  const maxTotal = rows.reduce((sum, row) => sum + Number(row.max_score || 0), 0);
+  const entered = rows.map(row => Number(scores[row.rubric_criterion])).filter(value => Number.isFinite(value));
+  const anySuggestion = rows.some(row => row.model_suggested_score !== null);
+
+  return <section className="pr-grade" aria-labelledby="provisional-assessment-heading">
     <h2 id="provisional-assessment-heading">Professor assessment</h2>
-    <p>AI suggestions are private and provisional. You can enter manual scores without AI. Review every score and explicitly confirm your assessment.</p>
+    <p className="pr-note">AI suggestions are private and provisional. You can enter manual scores without AI. Review every score and explicitly confirm your assessment.</p>
+    {aiStatus}
     {loading ? <p role="status">Loading professor assessment…</p> : report && <>
-      {report.session.status === 'graded' && <p role="status">This attempt has a confirmed professor assessment. Further changes require explicit confirmation.</p>}
-      {!editable && <p role="status">Assessment requires a submitted assessed attempt and a completed recording within its retention deadline.</p>}
+      {report.session.status === 'graded' && <p role="status" className="pr-alert is-success">This attempt has a confirmed professor assessment. Further changes require explicit confirmation.</p>}
+      {!editable && <p role="status" className="pr-note">Assessment requires a submitted assessed attempt and a completed recording within its retention deadline.</p>}
       {report.rubric_error && <p role={report.grades.length ? "status" : "alert"}>{report.rubric_error}</p>}
-      <button type="button" disabled={!editable || Boolean(busy) || report.grades.length > 0 || !rows.length || report.session.status === 'graded'}
-        onClick={() => void generateEvaluation()}>{busy === 'generate' ? 'Generating provisional evaluation…' : 'Generate provisional evaluation'}</button>{' '}
-      <button type="button" disabled={Boolean(busy)} onClick={() => void reload()}>Reload assessment</button>
-      <div style={{ display: 'grid', gap: 16, marginBlock: 16 }}>
-        {rows.map((row, index) => <fieldset key={row.rubric_criterion} disabled={!editable || Boolean(busy)}>
-          <legend>{row.rubric_criterion} · maximum {row.max_score}</legend>
-          {report.rubric_criteria.find(criterion => criterion.name === row.rubric_criterion)?.description && <p>
-            {report.rubric_criteria.find(criterion => criterion.name === row.rubric_criterion)?.description}</p>}
-          <p>Provisional AI suggestion: {row.model_suggested_score === null ? 'Unavailable; manual assessment is supported.' : `${row.model_suggested_score} / ${row.max_score}`}</p>
-          {row.model_suggested_score !== null && <button type="button" onClick={() => setScores(current => ({ ...current,
-            [row.rubric_criterion]: String(row.model_suggested_score) }))}>Use suggestion for {row.rubric_criterion}</button>}
-          {row.professor_notes?.split('\n').filter(line => line.startsWith('[AI rationale]')).map((line, i) => <p key={i}>{line}</p>)}
-          <label htmlFor={`assessment-score-${index}`}>Your score for {row.rubric_criterion}</label>{' '}
-          <input id={`assessment-score-${index}`} type="number" min={0} max={row.max_score} step="any" value={scores[row.rubric_criterion] ?? ''}
-            onChange={event => setScores(current => ({ ...current, [row.rubric_criterion]: event.target.value }))} />
-          <label htmlFor={`assessment-notes-${index}`} style={{ display: 'block', marginTop: 8 }}>Professor notes for {row.rubric_criterion}</label>
-          <textarea id={`assessment-notes-${index}`} maxLength={4000} value={notes[row.rubric_criterion] ?? ''}
-            onChange={event => setNotes(current => ({ ...current, [row.rubric_criterion]: event.target.value }))}
-            style={{ display: 'block', width: '100%', minHeight: 80 }} />
-        </fieldset>)}
+      <div className="pr-grade-actions" style={{ margin: '10px 0' }}>
+        <button type="button" className="pr-btn is-small" disabled={!editable || Boolean(busy) || report.grades.length > 0 || !rows.length || report.session.status === 'graded'}
+          onClick={() => void generateEvaluation()}>{busy === 'generate' ? 'Generating provisional evaluation…' : 'Generate provisional evaluation'}</button>
+        <button type="button" className="pr-btn is-small is-ghost" disabled={Boolean(busy)} onClick={() => void reload()}>Reload assessment</button>
       </div>
-      <button type="button" disabled={!editable || Boolean(busy) || !rows.length} onClick={() => void confirm()}>
-        {busy === 'confirm' ? 'Confirming assessment…' : 'Confirm professor assessment'}</button>
+      {rubricNote && <p className="pr-note">{rubricNote}</p>}
+      <div>
+        {rows.map((row, index) => {
+          const criterion = report.rubric_criteria.find(item => item.name === row.rubric_criterion);
+          const rationale = row.professor_notes?.split('\n').filter(line => line.startsWith('[AI rationale]')) ?? [];
+          return <fieldset key={row.rubric_criterion} className="pr-grade-row" disabled={!editable || Boolean(busy)}
+            style={{ border: 0, margin: 0, minWidth: 0 }}>
+            <legend className="pr-visually-hidden">{row.rubric_criterion} · maximum {row.max_score}</legend>
+            <div className="pr-grade-name"><strong>{row.rubric_criterion}</strong>
+              {criterion?.description && <small>{criterion.description}</small>}</div>
+            {row.model_suggested_score !== null
+              ? <button type="button" className="pr-ai-score" aria-label={`Use suggestion for ${row.rubric_criterion}`}
+                  title={`Provisional AI suggestion: ${row.model_suggested_score} / ${row.max_score}. Click to use it.`}
+                  onClick={() => setScores(current => ({ ...current, [row.rubric_criterion]: String(row.model_suggested_score) }))}>
+                  AI {row.model_suggested_score}</button>
+              : <span className="pr-ai-score" style={{ display: 'inline-flex', alignItems: 'center' }} title="No AI suggestion; manual assessment is supported.">AI —</span>}
+            <span className="pr-score">
+              <label htmlFor={`assessment-score-${index}`} className="pr-visually-hidden">Your score for {row.rubric_criterion}</label>
+              <input id={`assessment-score-${index}`} type="number" min={0} max={row.max_score} step="any" value={scores[row.rubric_criterion] ?? ''}
+                onChange={event => setScores(current => ({ ...current, [row.rubric_criterion]: event.target.value }))} />
+              / {row.max_score}
+            </span>
+            <div className="pr-grade-more">
+              {rationale.map((line, i) => <p key={i} style={{ margin: '0 0 4px' }}>{line.replace(/^\[AI rationale\]\s*/, 'AI: ')}</p>)}
+              <label htmlFor={`assessment-notes-${index}`} className="pr-visually-hidden">Professor notes for {row.rubric_criterion}</label>
+              <textarea id={`assessment-notes-${index}`} maxLength={4000} rows={1} placeholder={`Notes on ${row.rubric_criterion} (optional)`}
+                value={notes[row.rubric_criterion] ?? ''}
+                onChange={event => setNotes(current => ({ ...current, [row.rubric_criterion]: event.target.value }))}
+                style={{ minHeight: 36 }} />
+            </div>
+          </fieldset>;
+        })}
+      </div>
+      {rows.length > 0 && <div className="pr-grade-total">
+        <span>Total{anySuggestion && <span className="pr-note"> (AI suggests {suggestedTotal})</span>}</span>
+        <strong>{entered.reduce((sum, value) => sum + value, 0)} <span className="pr-note">/ {maxTotal}{entered.length < rows.length ? ' so far' : ''}</span></strong>
+      </div>}
+      <div className="pr-grade-actions">
+        <button type="button" className="pr-btn is-primary" disabled={!editable || Boolean(busy) || !rows.length} onClick={() => void confirm()}>
+          {busy === 'confirm' ? 'Confirming assessment…' : 'Confirm professor assessment'}</button>
+        {anySuggestion && <button type="button" className="pr-btn" disabled={!editable || Boolean(busy)}
+          onClick={() => setScores(current => ({ ...current, ...Object.fromEntries(rows.filter(row => row.model_suggested_score !== null)
+            .map(row => [row.rubric_criterion, String(row.model_suggested_score)])) }))}>Use all AI scores</button>}
+      </div>
     </>}
-    {error && <div role="alert"><p>{error}</p><button type="button" disabled={Boolean(busy)} onClick={() => void reload()}>Retry loading assessment</button></div>}
-    {notice && <p role="status">{notice}</p>}
+    {error && <div role="alert" className="pr-alert is-danger" style={{ marginTop: 10 }}><span>{error}</span>
+      <button type="button" className="pr-btn is-small" disabled={Boolean(busy)} onClick={() => void reload()}>Retry loading assessment</button></div>}
+    {notice && <p role="status" className="pr-alert is-success" style={{ marginTop: 10 }}>{notice}</p>}
   </section>;
 }
